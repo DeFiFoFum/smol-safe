@@ -9,7 +9,7 @@ import { api } from "@/components/useSafe";
 import { useWallet } from "@/components/wallet";
 import { chainConfig, isSupportedChain } from "@/lib/chains";
 import { castCommands } from "@/lib/cli";
-import { recoverCreator } from "@/lib/creator";
+import { cancelMessage, recoverCreator } from "@/lib/creator";
 import { type SafeTx, callsOf, safeTxArgs, safeTxTypedData, sameSafeTx } from "@/lib/safe";
 import { SAFE_ABI } from "@/lib/safeAbi";
 import { type SafeTxJson, txFromJson } from "@/lib/serialize";
@@ -28,6 +28,8 @@ interface ApiProposal {
     creatorSignature: string | null;
     createdAt: number;
     executedTxHash: string | null;
+    cancelledAt: number | null;
+    cancelledBy: string | null;
   };
   signatures: { signer: string; signature: Hex; kind: SignatureKind; createdAt: number }[];
   state: string;
@@ -181,6 +183,14 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
       setNote(`Executed in ${h}.`);
     });
 
+  const cancel = () =>
+    act("cancel", async () => {
+      if (!account) throw new Error("connect a wallet");
+      const signature = await walletClient(chainId).signMessage({ account, message: cancelMessage(chainId, safe, hash) });
+      await api(`/api/proposals/${hash}/cancel`, { method: "POST", body: JSON.stringify({ signature, signer: account }) });
+      setNote("Proposal cancelled in this app.");
+    });
+
   const copy = (name: string, text: string) =>
     navigator.clipboard.writeText(text).then(
       () => setCopied(name),
@@ -195,11 +205,16 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
   const signedOffchain = !!account && data.signatures.some((s) => s.signer.toLowerCase() === account.toLowerCase());
   const approvedOnchain = !!account && !!v?.approvals.includes(account);
   const alreadySigned = signedOffchain || approvedOnchain;
-  const state = v
+  const chainState = v
     ? proposalState({ nonce: tx.nonce, chainNonce: v.safe.nonce, executed: !!data.proposal.executedTxHash || data.state === "executed", confirmations: v.count, threshold: v.safe.threshold })
     : data.state;
+  // Cancelled and expired are app states from the server; executed and stale come from the chain.
+  const appClosed = data.state === "cancelled" || data.state === "expired";
+  const state = chainState !== "executed" && chainState !== "stale" && appClosed ? data.state : chainState;
   const blocked = !v || !v.hashOk;
-  const open = state !== "executed" && state !== "stale";
+  const open = state !== "executed" && state !== "stale" && !appClosed;
+  const isCreator =
+    !!account && !!data.proposal.creatorSignature && creatorOk === true && data.proposal.createdBy.toLowerCase() === account.toLowerCase();
   const signDisabled = blocked || !open || !account || wrongChain || !isOwner || signedOffchain || !!busy;
   const execDisabled = blocked || !v?.canExecute || !account || wrongChain || !open || !!busy;
 
@@ -246,6 +261,13 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
             The proposal nonce {tx.nonce.toString()} is not the Safe nonce {v.safe.nonce.toString()}. It cannot execute now.
           </div>
         )}
+        {state === "cancelled" && (
+          <div className="box-amber">
+            Cancelled in this app by {data.proposal.cancelledBy}. Existing signatures are still valid on chain until a Safe
+            transaction uses nonce {tx.nonce.toString()}.
+          </div>
+        )}
+        {state === "expired" && <div className="box-amber">Expired: no owner signed it within 7 days. Create it again to continue.</div>}
         {state === "stale" && <div className="box-red">Nonce {tx.nonce.toString()} was used by another transaction. This proposal can never execute.</div>}
       </section>
 
@@ -383,6 +405,9 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
           </button>
           <button className="secondary" onClick={() => load()} disabled={!!busy}>
             Reload
+          </button>
+          <button className="secondary" disabled={!open || !account || !(isOwner || isCreator) || !!busy} onClick={cancel}>
+            {busy === "cancel" ? "Cancelling..." : "Cancel proposal"}
           </button>
         </div>
         {v && !v.canExecute && open && !blocked && (

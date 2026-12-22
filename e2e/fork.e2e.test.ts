@@ -31,7 +31,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { bittensor } from "../src/lib/chains";
 import { castCommands } from "../src/lib/cli";
-import { creatorMessage, recoverCreator } from "../src/lib/creator";
+import { cancelMessage, creatorMessage, recoverCreator } from "../src/lib/creator";
 import { approvedHashSignature, buildSafeTx, safeTxArgs, safeTxHashes, safeTxTypedData } from "../src/lib/safe";
 import { SAFE_ABI, SENTINEL_OWNERS } from "../src/lib/safeAbi";
 import { callToJson, txFromJson } from "../src/lib/serialize";
@@ -520,27 +520,45 @@ describe("limits", () => {
     snapshot = (await rpc("evm_snapshot")) as Hex;
     await startApp();
     await login();
-    const one = [calls[6]].map(callToJson);
+    // A distinct value per proposal gives a distinct hash; the nonce stays within 10 of the Safe nonce.
+    const nth = (n: number) => ({ chainId: 964, safe: SAFE, nonce: String(21 + (n % 11)), calls: [callToJson({ to: K1.address, value: BigInt(n + 1), data: "0x" })] });
+    // nonce distance: at most the Safe nonce + 10
+    ip = "10.3.0.1";
+    expect((await call("POST", "/api/proposals", { ...nth(0), nonce: "32" })).status).toBe(400);
+    ip = "10.0.0.1";
     // 20 per client per hour
     const codes: number[] = [];
-    for (let n = 0; n < 21; n++) codes.push((await call("POST", "/api/proposals", { chainId: 964, safe: SAFE, nonce: String(21 + n), calls: one })).status);
+    for (let n = 0; n < 21; n++) codes.push((await call("POST", "/api/proposals", nth(n))).status);
     expect(codes.slice(0, 20).every((c) => c === 201)).toBe(true);
     expect(codes[20]).toBe(429);
     // 50 open proposals per Safe, from any client
     const more: number[] = [];
     for (let n = 20; n < 51; n++) {
       ip = `10.1.0.${n}`;
-      more.push((await call("POST", "/api/proposals", { chainId: 964, safe: SAFE, nonce: String(21 + n), calls: one })).status);
+      more.push((await call("POST", "/api/proposals", nth(n))).status);
     }
-    ip = "10.0.0.1";
     expect(more.slice(0, 30).every((c) => c === 201)).toBe(true);
     expect(more[30]).toBe(429);
+    // Cancel frees a slot. Only an owner or the verified creator may cancel.
+    ip = "10.2.0.1";
+    const body = nth(60);
+    expect((await call("POST", "/api/proposals", body)).status).toBe(429);
+    const first = ((await call("GET", `/api/proposals?chainId=964&safe=${SAFE}&limit=1&offset=0`)).json.items as { safeTxHash: Hex }[])[0].safeTxHash;
+    const byOutsider = await K1.signMessage({ message: cancelMessage(964, SAFE, first) });
+    expect((await call("POST", `/api/proposals/${first}/cancel`, { signature: byOutsider })).status).toBe(403);
+    await asSafe(encodeFunctionData({ abi: SAFE_ABI, functionName: "addOwnerWithThreshold", args: [KA.address, 1n] }));
+    const byOwner = await KA.signMessage({ message: cancelMessage(964, SAFE, first) });
+    expect((await call("POST", `/api/proposals/${first}/cancel`, { signature: byOwner })).status).toBe(200);
+    expect((await call("GET", `/api/proposals/${first}`)).json.state).toBe("cancelled");
+    expect((await call("POST", `/api/proposals/${first}/signatures`, { signature: await sign712(KA), kind: "eip712" })).status).toBe(409);
+    expect((await call("POST", "/api/proposals", body)).status).toBe(201);
+    ip = "10.0.0.1";
     // pagination
     const p1 = await call("GET", `/api/proposals?chainId=964&safe=${SAFE}&limit=20&offset=0`);
     expect((p1.json.items as unknown[]).length).toBe(20);
     expect(p1.json.nextOffset).toBe(20);
     const p3 = await call("GET", `/api/proposals?chainId=964&safe=${SAFE}&limit=20&offset=40`);
-    expect((p3.json.items as unknown[]).length).toBe(10);
+    expect((p3.json.items as unknown[]).length).toBe(11);
     expect(p3.json.nextOffset).toBeNull();
     await stopApp();
   }, 300_000);

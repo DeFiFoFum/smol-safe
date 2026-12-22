@@ -73,7 +73,12 @@ app with a small server that stores proposals and signatures.
   "unverified claim".
 - Limits: 1 MB for each request body (4 KB for login and signatures), 20 new proposals for each
   client in an hour, 50 open proposals for each Safe, 100 list rows for each page, and 8 server
-  RPC requests at the same time.
+  RPC requests at the same time. A proposal nonce can be at most 10 above the Safe nonce. A
+  proposal that no owner signs in 7 days expires and frees its slot.
+- A current owner, or the creator if the creator signed the proposal, can cancel a proposal. To
+  cancel, the person signs a message with the chain, the Safe and the safeTxHash. Cancel stops
+  new signatures in this app and frees the slot. It does not make the signatures that exist
+  invalid on chain: only a Safe transaction at the same nonce does that.
 - An unexpected error returns `internal error` with an incident id. The server log has the
   incident id and the error with URLs and credentials removed.
 
@@ -125,6 +130,8 @@ You can create a proposal in three ways:
 | ready    | The nonce is the Safe nonce and the confirmations reach the threshold. |
 | executed | The Safe emitted `ExecutionSuccess` for this safeTxHash. |
 | stale    | The Safe nonce moved past this nonce and this hash did not execute. It can never execute. |
+| cancelled | An owner or the verified creator cancelled it in this app. |
+| expired  | No owner signed it in 7 days. |
 
 ## How an owner signs
 

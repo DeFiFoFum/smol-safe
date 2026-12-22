@@ -23,7 +23,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .grid { display: grid; grid-template-columns: 180px 1fr; gap: 6px 12px; }
 .call { border-top: 1px dashed var(--line); padding: 10px 0; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid currentColor; }
-.state-ready, .state-executed { color: var(--green); } .state-pending, .state-queued { color: var(--amber); } .state-stale { color: var(--red); }
+.state-ready, .state-executed { color: var(--green); } .state-pending, .state-queued { color: var(--amber); } .state-stale { color: var(--red); } .state-cancelled, .state-expired { color: var(--secure-muted); }
 details pre { white-space: pre-wrap; word-break: break-all; }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand img { height: 28px; width: auto; display: block; }

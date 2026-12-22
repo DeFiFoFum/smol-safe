@@ -18,6 +18,8 @@ export interface ProposalRow {
   createdBlock: string;
   executedTxHash: string | null;
   executedBlock: string | null;
+  cancelledAt: number | null;
+  cancelledBy: string | null;
 }
 
 export interface SignatureRow {
@@ -33,8 +35,12 @@ export interface Repository {
   getProposal(safeTxHash: string): Promise<ProposalRow | null>;
   /** Newest nonce first. */
   listProposals(chainId: number, safe: string, limit: number, offset: number): Promise<ProposalRow[]>;
-  /** Proposals of one Safe with nonce >= minNonce that are not executed. */
-  countOpenProposals(chainId: number, safe: string, minNonce: bigint): Promise<number>;
+  /**
+   * Inserts unless the Safe already has `max` open proposals (nonce >= minNonce, not executed,
+   * not cancelled, not expired). The count and the insert are one transaction.
+   */
+  insertProposalWithQuota(p: ProposalRow, q: { minNonce: bigint; max: number; expiredBefore: number }): Promise<"inserted" | "exists" | "quota">;
+  markCancelled(safeTxHash: string, by: string, at: number): Promise<void>;
   markExecuted(safeTxHash: string, txHash: string, block: string): Promise<void>;
   insertSignature(s: SignatureRow): Promise<"inserted" | "duplicate">;
   listSignatures(safeTxHash: string): Promise<SignatureRow[]>;

@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS proposals (
   created_at INTEGER NOT NULL,
   created_block TEXT NOT NULL,
   executed_tx_hash TEXT,
-  executed_block TEXT
+  executed_block TEXT,
+  cancelled_at INTEGER,
+  cancelled_by TEXT
 );
 CREATE INDEX IF NOT EXISTS proposals_safe ON proposals (chain_id, safe, nonce);
 CREATE TABLE IF NOT EXISTS signatures (
@@ -65,6 +67,8 @@ function toProposal(r: Row): ProposalRow {
     createdBlock: r.created_block as string,
     executedTxHash: (r.executed_tx_hash as string | null) ?? null,
     executedBlock: (r.executed_block as string | null) ?? null,
+    cancelledAt: r.cancelled_at === null || r.cancelled_at === undefined ? null : Number(r.cancelled_at),
+    cancelledBy: (r.cancelled_by as string | null) ?? null,
   };
 }
 
@@ -78,9 +82,16 @@ export class SqliteRepository implements Repository {
     this.db.exec(SCHEMA);
     const cols = (this.db.prepare("PRAGMA table_info(proposals)").all() as Row[]).map((c) => c.name);
     if (!cols.includes("creator_signature")) this.db.exec("ALTER TABLE proposals ADD COLUMN creator_signature TEXT");
+    if (!cols.includes("cancelled_at")) this.db.exec("ALTER TABLE proposals ADD COLUMN cancelled_at INTEGER");
+    if (!cols.includes("cancelled_by")) this.db.exec("ALTER TABLE proposals ADD COLUMN cancelled_by TEXT");
   }
 
   async insertProposal(p: ProposalRow): Promise<"inserted" | "exists"> {
+    return this.insertSync(p);
+  }
+
+  /** Synchronous, so a transaction around it never yields to other requests. */
+  private insertSync(p: ProposalRow): "inserted" | "exists" {
     const r = this.db
       .prepare(
         `INSERT OR IGNORE INTO proposals (safe_tx_hash, chain_id, safe, nonce, tx_to, tx_value, tx_data, tx_operation,
@@ -106,11 +117,38 @@ export class SqliteRepository implements Repository {
     return rows.map(toProposal);
   }
 
-  async countOpenProposals(chainId: number, safe: string, minNonce: bigint): Promise<number> {
-    const r = this.db
-      .prepare("SELECT COUNT(*) AS n FROM proposals WHERE chain_id = ? AND safe = ? AND executed_tx_hash IS NULL AND CAST(nonce AS INTEGER) >= ?")
-      .get(chainId, safe, Number(minNonce)) as Row;
-    return Number(r.n);
+  async insertProposalWithQuota(
+    p: ProposalRow,
+    q: { minNonce: bigint; max: number; expiredBefore: number },
+  ): Promise<"inserted" | "exists" | "quota"> {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.db.prepare("SELECT 1 FROM proposals WHERE safe_tx_hash = ?").get(p.safeTxHash)) {
+        this.db.exec("COMMIT");
+        return "exists";
+      }
+      const r = this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM proposals pr WHERE chain_id = ? AND safe = ? AND executed_tx_hash IS NULL AND cancelled_at IS NULL
+             AND CAST(nonce AS INTEGER) >= ?
+             AND NOT (created_at < ? AND NOT EXISTS (SELECT 1 FROM signatures s WHERE s.safe_tx_hash = pr.safe_tx_hash))`,
+        )
+        .get(p.chainId, p.safe, Number(q.minNonce), q.expiredBefore) as Row;
+      if (Number(r.n) >= q.max) {
+        this.db.exec("ROLLBACK");
+        return "quota";
+      }
+      const res = this.insertSync(p);
+      this.db.exec("COMMIT");
+      return res;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  async markCancelled(safeTxHash: string, by: string, at: number): Promise<void> {
+    this.db.prepare("UPDATE proposals SET cancelled_at = ?, cancelled_by = ? WHERE safe_tx_hash = ? AND cancelled_at IS NULL").run(at, by, safeTxHash);
   }
 
   async markExecuted(safeTxHash: string, txHash: string, block: string): Promise<void> {

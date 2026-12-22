@@ -8,6 +8,11 @@ export function creatorMessage(chainId: number, safe: Address, safeTxHash: Hex):
   return `smol-safe proposal\nchain: ${chainId}\nsafe: ${getAddress(safe)}\nsafeTxHash: ${safeTxHash.toLowerCase()}`;
 }
 
+/** The message an owner or the verified creator signs to cancel a proposal in this app. */
+export function cancelMessage(chainId: number, safe: Address, safeTxHash: Hex): string {
+  return `smol-safe cancel proposal\nchain: ${chainId}\nsafe: ${getAddress(safe)}\nsafeTxHash: ${safeTxHash.toLowerCase()}`;
+}
+
 /** The address that signed the creator message, or null if the signature does not parse. */
 export async function recoverCreator(chainId: number, safe: Address, safeTxHash: Hex, signature: Hex): Promise<Address | null> {
   try {
