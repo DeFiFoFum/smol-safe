@@ -72,8 +72,11 @@ app with a small server that stores proposals and signatures.
   Safe and the safeTxHash. Without that signature, the page shows the creator as an
   "unverified claim".
 - Limits: 1 MB for each request body (4 KB for login and signatures), 20 new proposals for each
-  client in an hour, 50 open proposals for each Safe, 100 list rows for each page, and 8 server
-  RPC requests at the same time. A proposal nonce can be at most 10 above the Safe nonce. A
+  client in an hour, 120 API reads for each client in a minute, 50 open proposals for each Safe,
+  100 list rows for each page, 8 server RPC requests at the same time and 64 in the queue. When
+  the queue is full, the API returns 503. An API request has 25 seconds. After that, or when the
+  client goes away, its RPC work that has not started is dropped. Parallel requests share one
+  scan for an execution log. A proposal nonce can be at most 10 above the Safe nonce. A
   proposal that no owner signs in 7 days expires and frees its slot.
 - A current owner, or the creator if the creator signed the proposal, can cancel a proposal. To
   cancel, the person signs a message with the chain, the Safe and the safeTxHash. Cancel stops
@@ -232,6 +235,7 @@ docker run -p 3000:3000 -v smol-safe-data:/data \
 | `TRUSTED_IP_HEADER` | yes, behind a proxy | A header that your reverse proxy sets and clients cannot set, for example `x-real-ip` or `cf-connecting-ip`. For `x-forwarded-for` the app uses the right-most entry. Without it, all clients share one login limit, and in production the server refuses to start. |
 | `ALLOW_SHARED_LIMIT` | no | Set to `1` to start in production without `TRUSTED_IP_HEADER` and accept one shared limit. |
 | `RPC_MAX_CONCURRENCY` | no | Server RPC requests at the same time. Default 8. |
+| `RPC_MAX_QUEUE` | no | Server RPC requests that can wait. When full, the API returns 503. Default 64. |
 | `DB_PATH` | no | SQLite file. Default in Docker: `/data/smol-safe.sqlite`. |
 | `COOKIE_SECURE` | no | Default `true`. Serve the app over HTTPS. |
 | `RPC_URL_964`, `RPC_URL_945` | no | Server RPC. Default: the public keyless Bittensor RPC. A keyed URL here stays on the server. |

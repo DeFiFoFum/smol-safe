@@ -12,6 +12,7 @@ import { type CallJson, callFromJson, txFromJson, txToJson } from "../serialize"
 import { type SignatureKind, normalizeSignature, recoverSafeSigner } from "../signatures";
 import { cancelMessage, recoverCreator } from "../creator";
 import { onchainTxHash, proposalState, readSafeState } from "../verify";
+import { singleFlight, throwIfAbandoned, withDeadline } from "./context";
 import { repository, serverClient } from "./env";
 import { HttpError } from "./errors";
 import type { ProposalRow, SignatureRow } from "./repository";
@@ -241,13 +242,23 @@ export async function recordExecution(hashIn: unknown, body: Record<string, unkn
 /** Last block scanned per proposal, so each block range is searched once per process. */
 const scannedTo = new Map<string, bigint>();
 
-/** Finds ExecutionSuccess(hash) on chain after the nonce moved, and stores it. */
-async function findExecution(row: ProposalRow, latest: bigint): Promise<boolean> {
+const scans = singleFlight<boolean>();
+
+/**
+ * Finds ExecutionSuccess(hash) on chain after the nonce moved. Parallel calls share one scan. The
+ * scan has its own deadline, so one client that leaves does not fail the others.
+ */
+function findExecution(row: ProposalRow, latest: bigint): Promise<boolean> {
+  return scans(row.safeTxHash, () => withDeadline(() => scanExecution(row, latest)));
+}
+
+async function scanExecution(row: ProposalRow, latest: bigint): Promise<boolean> {
   const client = serverClient(row.chainId);
   const from = scannedTo.get(row.safeTxHash) ?? BigInt(row.createdBlock);
   if (from > latest) return false;
   const end = latest - from > LOG_MAX_SPAN ? from + LOG_MAX_SPAN : latest;
   for (let a = from; a <= end; a += LOG_CHUNK) {
+    throwIfAbandoned();
     const b = a + LOG_CHUNK - 1n > end ? end : a + LOG_CHUNK - 1n;
     const logs = await client.getLogs({
       address: row.safe as Address,

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { NextResponse } from "next/server";
 
+import { withDeadline } from "./context";
 import { HttpError } from "./errors";
 
 /** Removes URLs (an RPC URL can hold an API key) and credential-like parameters from a message. */
@@ -16,15 +17,22 @@ export function redact(message: string): string {
  * Known errors (HttpError) return their message. Any other error returns a generic 500 with an
  * incident id; the server log has the id and the redacted message.
  */
-export async function handle(fn: () => Promise<unknown>, status = 200): Promise<NextResponse> {
+export async function handle(fn: () => Promise<unknown>, status = 200, request?: Request): Promise<NextResponse> {
   try {
-    return NextResponse.json(await fn(), { status, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(await withDeadline(fn, { request }), { status, headers: { "Cache-Control": "no-store" } });
   } catch (e) {
-    if (e instanceof HttpError) return NextResponse.json({ error: redact(e.message) }, { status: e.status });
+    const known = httpErrorIn(e);
+    if (known) return NextResponse.json({ error: redact(known.message) }, { status: known.status });
     const incident = randomUUID().slice(0, 8);
     console.error(`incident ${incident}: ${redact(String((e as Error)?.message ?? e)).split("\n")[0]}`);
     return NextResponse.json({ error: "internal error", incident }, { status: 500 });
   }
+}
+
+/** An HttpError in the error or its cause chain (viem wraps transport errors). */
+function httpErrorIn(e: unknown): HttpError | null {
+  for (let c = e, i = 0; c && i < 8; c = (c as { cause?: unknown }).cause, i++) if (c instanceof HttpError) return c;
+  return null;
 }
 
 /** True if the Content-Type media type is exactly application/json (parameters allowed). */

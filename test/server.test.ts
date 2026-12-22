@@ -178,3 +178,84 @@ describe("startup checks", async () => {
     expect(startupProblems({ ...good, APP_ORIGIN: "https://safe.example.org/path" }).length).toBe(1);
   });
 });
+
+describe("bounded RPC work", async () => {
+  const { singleFlight, withDeadline, currentSignal } = await import("../src/lib/server/context");
+
+  it("rejects with 503 when the queue is full", async () => {
+    const slot = semaphore(1, 2);
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const running = slot(() => hold);
+    const waiting = [slot(async () => 1), slot(async () => 2)];
+    await expect(slot(async () => 3)).rejects.toMatchObject({ status: 503 });
+    expect(slot.queued()).toBe(2);
+    release();
+    await running;
+    expect(await Promise.all(waiting)).toEqual([1, 2]);
+  });
+
+  it("drops queued work of an abandoned request and never runs it", async () => {
+    const slot = semaphore(1, 10);
+    let release!: () => void;
+    const running = slot(() => new Promise<void>((r) => (release = r)));
+    let ran = false;
+    const ctl = new AbortController();
+    const queued = slot(async () => {
+      ran = true;
+    }, ctl.signal);
+    expect(slot.queued()).toBe(1);
+    ctl.abort(new HttpError(499, "client closed the request"));
+    await expect(queued).rejects.toMatchObject({ status: 499 });
+    expect(slot.queued()).toBe(0);
+    release();
+    await running;
+    expect(ran).toBe(false);
+  });
+
+  it("aborts the request signal at the deadline and when the client leaves", async () => {
+    await expect(
+      withDeadline(async () => {
+        const s = currentSignal()!;
+        await new Promise((r) => setTimeout(r, 50));
+        expect(s.aborted).toBe(true);
+        throw s.reason;
+      }, { ms: 10 }),
+    ).rejects.toMatchObject({ status: 503 });
+    const ctl = new AbortController();
+    const req = new Request("http://x/", { signal: ctl.signal });
+    const p = withDeadline(
+      () =>
+        new Promise((_, reject) => {
+          const s = currentSignal()!;
+          s.addEventListener("abort", () => reject(s.reason));
+        }),
+      { request: req, ms: 10_000 },
+    );
+    ctl.abort();
+    await expect(p).rejects.toMatchObject({ status: 499 });
+  });
+
+  it("returns the HttpError status even when viem wraps it", async () => {
+    const wrapped = Object.assign(new Error("RPC Request failed"), { cause: Object.assign(new Error("x"), { cause: new HttpError(503, "server busy, try again") }) });
+    const res = await handle(async () => {
+      throw wrapped;
+    });
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toBe("server busy, try again");
+  });
+
+  it("shares one scan between parallel callers", async () => {
+    const sf = singleFlight<number>();
+    let runs = 0;
+    const work = () =>
+      new Promise<number>((r) => {
+        runs++;
+        setTimeout(() => r(7), 5);
+      });
+    expect(await Promise.all([sf("a", work), sf("a", work), sf("a", work)])).toEqual([7, 7, 7]);
+    expect(runs).toBe(1);
+    await sf("a", work);
+    expect(runs).toBe(2);
+  });
+});

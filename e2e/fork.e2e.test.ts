@@ -560,6 +560,13 @@ describe("limits", () => {
     const p3 = await call("GET", `/api/proposals?chainId=964&safe=${SAFE}&limit=20&offset=40`);
     expect((p3.json.items as unknown[]).length).toBe(11);
     expect(p3.json.nextOffset).toBeNull();
+    // reads: 120 per client per minute
+    ip = "10.4.0.1";
+    const reads: number[] = [];
+    for (let n = 0; n < 121; n++) reads.push((await call("GET", `/api/proposals/0x${"ab".repeat(32)}`)).status);
+    expect(reads.slice(0, 120).every((c) => c === 404)).toBe(true);
+    expect(reads[120]).toBe(429);
+    ip = "10.0.0.1";
     await stopApp();
   }, 300_000);
 });

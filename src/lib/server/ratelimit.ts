@@ -53,6 +53,9 @@ export const loginLimiter = createLimiter({ max: 5, windowMs: 15 * 60 * 1000, ma
 /** Proposal creation: 20 per client per hour. */
 export const proposalLimiter = createLimiter({ max: 20, windowMs: 60 * 60 * 1000, maxKeys: 10_000 });
 
+/** API reads (list and detail) per client: each read can cost several RPC calls. */
+export const readLimiter = createLimiter({ max: 120, windowMs: 60 * 1000, maxKeys: 10_000 });
+
 /**
  * The client key. TRUSTED_IP_HEADER names a header that the reverse proxy in front of the app
  * sets and that clients cannot set (for example x-real-ip, or cf-connecting-ip behind
