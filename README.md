@@ -23,7 +23,42 @@ app with a small server that stores proposals and signatures.
 - A delegatecall (operation 1) is allowed only to MultiSendCallOnly. The gas refund fields
   (safeTxGas, baseGas, gasPrice, gasToken, refundReceiver) must be zero.
 - One shared password protects all pages and API routes. The session is an HMAC-signed,
-  httpOnly cookie. Failed logins are rate limited.
+  httpOnly cookie. Login attempts are limited to 5 for each client in 15 minutes. One client
+  at its limit does not block other clients.
+- Each POST (login and logout too) must have an `Origin` header equal to `APP_ORIGIN` and the
+  media type `application/json`.
+- The proposal creator is verified only if the creator signed a message with the chain, the
+  Safe and the safeTxHash. Without that signature, the page shows the creator as an
+  "unverified claim".
+- Limits: 1 MB for each request body (4 KB for login and signatures), 20 new proposals for each
+  client in an hour, 50 open proposals for each Safe, 100 list rows for each page, and 8 server
+  RPC requests at the same time.
+- An unexpected error returns `internal error` with an incident id. The server log has the
+  incident id and the error with URLs and credentials removed.
+
+## Verify without trusting this server
+
+The app server sends the page code, the stored proposal and the hashes on the page. If an
+attacker controls the server, the attacker can change all of them. Thus the checks in the
+browser protect against a changed database, but not against a changed server.
+
+Do not use the page as your only source of the hash. Before you approve on the device:
+
+1. Get the expected safeTxHash from an independent channel: the batch file and its hash from the
+   proposer's own tooling, sent by a channel that is not this app.
+2. Or compute the hash yourself on your own machine. The proposal page shows Foundry `cast`
+   commands with the exact arguments of the proposal. Compare the arguments with the batch file,
+   then run the commands against a public RPC:
+   - `getTransactionHash(...)` gives the safeTxHash.
+   - `domainSeparator()` gives the EIP-712 domain hash.
+   - The last 32 bytes of `encodeTransactionData(...)` give the EIP-712 message hash.
+3. Compare the hash on the device with the hash from step 1 or step 2:
+   - A Ledger in blind EIP-712 mode shows the domain hash and the message hash.
+   - With the personal_sign fallback, the device shows the safeTxHash.
+4. If a hash is different, do not sign. Tell the other signers.
+
+The Safe threshold still applies: an attacker who controls the server must also get the
+threshold number of owners to sign the wrong hash.
 
 ## Transaction format
 
@@ -116,7 +151,8 @@ The app builds to a Next.js standalone server. The repository has a Dockerfile.
 ```sh
 docker build -t smol-safe .
 docker run -p 3000:3000 -v smol-safe-data:/data \
-  -e APP_PASSWORD=... -e SESSION_SECRET=... smol-safe
+  -e APP_PASSWORD=... -e SESSION_SECRET=... -e APP_ORIGIN=https://safe.example.org \
+  -e TRUSTED_IP_HEADER=x-real-ip smol-safe
 ```
 
 ### Environment variables
@@ -125,6 +161,9 @@ docker run -p 3000:3000 -v smol-safe-data:/data \
 |------|----------|-------------|
 | `APP_PASSWORD` | yes | The shared login password. |
 | `SESSION_SECRET` | yes | HMAC key for the session cookie, 32 characters or more. Use `openssl rand -hex 32`. |
+| `APP_ORIGIN` | yes | The public origin of the app, for example `https://safe.example.org`. Each POST must have this `Origin`. |
+| `TRUSTED_IP_HEADER` | yes, behind a proxy | A header that your reverse proxy sets and clients cannot set, for example `x-real-ip` or `cf-connecting-ip`. For `x-forwarded-for` the app uses the right-most entry. Without it, all clients share one login limit. |
+| `RPC_MAX_CONCURRENCY` | no | Server RPC requests at the same time. Default 8. |
 | `DB_PATH` | no | SQLite file. Default in Docker: `/data/smol-safe.sqlite`. |
 | `COOKIE_SECURE` | no | Default `true`. Serve the app over HTTPS. |
 | `RPC_URL_964`, `RPC_URL_945` | no | Server RPC. Default: the public keyless Bittensor RPC. A keyed URL here stays on the server. |

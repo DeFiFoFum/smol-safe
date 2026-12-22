@@ -8,7 +8,7 @@
  * The fork must have the Bittensor precompiles etched (the batch sets a collateral factor, which
  * reads the oracle).
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { bittensor } from "../src/lib/chains";
+import { castCommands } from "../src/lib/cli";
+import { creatorMessage, recoverCreator } from "../src/lib/creator";
 import { approvedHashSignature, buildSafeTx, safeTxArgs, safeTxHashes, safeTxTypedData } from "../src/lib/safe";
 import { SAFE_ABI, SENTINEL_OWNERS } from "../src/lib/safeAbi";
 import { callToJson, txFromJson } from "../src/lib/serialize";
@@ -37,6 +39,14 @@ import { normalizeSignature } from "../src/lib/signatures";
 import { parseBuilderBatch } from "../src/lib/txbuilder";
 import { verifyProposal } from "../src/lib/verify";
 
+const hasCast = (() => {
+  try {
+    execSync("cast --version", { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 const FORK = process.env.FORK_RPC ?? "http://127.0.0.1:8556";
 const PORT = Number(process.env.E2E_PORT ?? 3999);
 const APP = `http://127.0.0.1:${PORT}`;
@@ -96,7 +106,7 @@ let cookie = "";
 let dbPath = "";
 const password = `pw-${Math.random().toString(36).slice(2)}-${Date.now()}`;
 
-async function startApp() {
+async function startApp(extraEnv: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "smol-safe-e2e-"));
   dbPath = join(dir, "db.sqlite");
   server = spawn("node_modules/.bin/next", ["start", "-p", String(PORT), "-H", "127.0.0.1"], {
@@ -107,6 +117,9 @@ async function startApp() {
       APP_PASSWORD: password,
       SESSION_SECRET: `${Math.random().toString(36)}${Math.random().toString(36)}${Date.now()}`,
       COOKIE_SECURE: "false",
+      APP_ORIGIN: APP,
+      TRUSTED_IP_HEADER: "x-real-ip",
+      ...extraEnv,
     },
     stdio: "ignore",
   });
@@ -128,19 +141,22 @@ async function stopApp() {
   if (dbPath) rmSync(join(dbPath, ".."), { recursive: true, force: true });
 }
 
+let ip = "10.0.0.1";
+
 async function call(method: string, path: string, body?: unknown) {
   const r = await fetch(`${APP}${path}`, {
     method,
-    headers: { "content-type": "application/json", cookie },
+    headers: { "content-type": "application/json", cookie, origin: APP, "x-real-ip": ip },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, unknown> };
 }
 
 async function login() {
-  const bad = await fetch(`${APP}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "wrong" }) });
+  const h = { "content-type": "application/json", origin: APP, "x-real-ip": ip };
+  const bad = await fetch(`${APP}/api/login`, { method: "POST", headers: h, body: JSON.stringify({ password: "wrong" }) });
   expect(bad.status).toBe(401);
-  const r = await fetch(`${APP}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
+  const r = await fetch(`${APP}/api/login`, { method: "POST", headers: h, body: JSON.stringify({ password }) });
   expect(r.status).toBe(200);
   cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
   expect(cookie).toMatch(/^smol_session=/);
@@ -206,8 +222,54 @@ describe("auth", () => {
     const page = await fetch(`${APP}/safe/964/${SAFE}`, { redirect: "manual" });
     expect([307, 308]).toContain(page.status);
     expect(page.headers.get("location")).toContain("/login");
+
+    // CSRF: every mutation needs Origin == APP_ORIGIN, login included; JSON media type exactly
+    const pw = JSON.stringify({ password });
+    const noOrigin = await fetch(`${APP}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: pw });
+    expect(noOrigin.status).toBe(403);
+    const evil = await fetch(`${APP}/api/login`, { method: "POST", headers: { "content-type": "application/json", origin: "http://evil.127.0.0.1.nip.io" }, body: pw });
+    expect(evil.status).toBe(403);
+    await login();
+    const plain = await fetch(`${APP}/api/proposals`, {
+      method: "POST",
+      headers: { "content-type": "text/plain; foo=application/json", cookie, origin: APP },
+      body: JSON.stringify({ chainId: 964, safe: SAFE, calls: calls.map(callToJson) }),
+    });
+    expect(plain.status).toBe(415);
+    const logoutEvil = await fetch(`${APP}/api/logout`, { method: "POST", headers: { cookie, origin: "http://evil.example" } });
+    expect(logoutEvil.status).toBe(403);
+    const tooBig = await fetch(`${APP}/api/proposals/${GOLDEN}/signatures`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, origin: APP },
+      body: JSON.stringify({ signature: `0x${"ab".repeat(4_000)}` }),
+    });
+    expect(tooBig.status).toBe(413);
+
+    // Login burst from one client: the attempts are reserved before any await
+    const burst = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        fetch(`${APP}/api/login`, { method: "POST", headers: { "content-type": "application/json", origin: APP, "x-real-ip": "10.9.9.9" }, body: JSON.stringify({ password: "wrong" }) }),
+      ),
+    );
+    const codes = burst.map((r) => r.status);
+    expect(codes.filter((c) => c === 401).length).toBeLessThanOrEqual(5);
+    expect(codes.filter((c) => c === 429).length).toBeGreaterThanOrEqual(25);
+    // ...and it does not lock out another client
+    ip = "10.0.0.77";
+    await login();
+    ip = "10.0.0.1";
     await stopApp();
-  }, 60_000);
+
+    // An RPC failure returns a generic 500 with an incident id, and never the RPC URL
+    await startApp({ RPC_URL_964: "http://127.0.0.1:9/v1/secret-key-abc123" });
+    await login();
+    const fail = await call("GET", `/api/proposals?chainId=964&safe=${SAFE}`);
+    expect(fail.status).toBe(500);
+    expect(fail.json.error).toBe("internal error");
+    expect(String(fail.json.incident)).toMatch(/^[0-9a-f]{8}$/);
+    expect(JSON.stringify(fail.json)).not.toMatch(/secret-key|127\.0\.0\.1:9/);
+    await stopApp();
+  }, 120_000);
 });
 
 describe("(a) threshold 1, the live state: one owner signs, a non-owner executes", () => {
@@ -270,8 +332,27 @@ describe("(b) after the switch: 3 test signers, threshold 2", () => {
     expect(wrongNonce.status).toBe(400);
     expect(String(wrongNonce.json.error)).toMatch(/already used/);
 
-    const created = await call("POST", "/api/proposals", { chainId: 964, safe: SAFE, nonce: "21", calls: calls.map(callToJson) });
+    // creator: a forged claim is refused; a real creator signature is stored and checks in the client
+    const forged = await KC.signMessage({ message: creatorMessage(964, SAFE, GOLDEN) });
+    const bad = await call("POST", "/api/proposals", { chainId: 964, safe: SAFE, nonce: "21", createdBy: K1.address, creatorSignature: forged, calls: calls.map(callToJson) });
+    expect(bad.status).toBe(400);
+    const creatorSignature = await K1.signMessage({ message: creatorMessage(964, SAFE, GOLDEN) });
+    const created = await call("POST", "/api/proposals", { chainId: 964, safe: SAFE, nonce: "21", createdBy: K1.address, creatorSignature, calls: calls.map(callToJson) });
     expect(created.json.safeTxHash).toBe(GOLDEN);
+    const got = await call("GET", `/api/proposals/${GOLDEN}`);
+    const prow = got.json.proposal as { createdBy: string; creatorSignature: Hex };
+    expect(await recoverCreator(964, SAFE, GOLDEN, prow.creatorSignature)).toBe(prow.createdBy);
+
+    // the cast commands shown on the page give the same hashes on chain
+    if (hasCast) {
+      const tx = buildSafeTx(964, calls, NONCE);
+      const cmd = castCommands(964, SAFE, tx);
+      const run = (c: string) => execSync(c.replace("https://lite.chain.opentensor.ai", FORK), { encoding: "utf8", shell: "/bin/sh" }).trim();
+      const h = safeTxHashes(964, SAFE, tx);
+      expect(run(cmd.safeTxHash)).toBe(GOLDEN);
+      expect(run(cmd.domainHash)).toBe(h.domainHash);
+      expect(`0x${run(cmd.messageHash)}`).toBe(h.messageHash);
+    }
 
     // non-owner
     const nonOwner = await call("POST", `/api/proposals/${GOLDEN}/signatures`, { signature: await sign712(KC), kind: "eip712" });
@@ -386,4 +467,36 @@ describe("stale detection", () => {
     expect(g.json.state).toBe("stale");
     await stopApp();
   }, 180_000);
+});
+
+describe("limits", () => {
+  it("rate limits proposal creation per client, caps open proposals per Safe, and pages the list", async () => {
+    await rpc("evm_revert", [snapshot]);
+    snapshot = (await rpc("evm_snapshot")) as Hex;
+    await startApp();
+    await login();
+    const one = [calls[6]].map(callToJson);
+    // 20 per client per hour
+    const codes: number[] = [];
+    for (let n = 0; n < 21; n++) codes.push((await call("POST", "/api/proposals", { chainId: 964, safe: SAFE, nonce: String(21 + n), calls: one })).status);
+    expect(codes.slice(0, 20).every((c) => c === 201)).toBe(true);
+    expect(codes[20]).toBe(429);
+    // 50 open proposals per Safe, from any client
+    const more: number[] = [];
+    for (let n = 20; n < 51; n++) {
+      ip = `10.1.0.${n}`;
+      more.push((await call("POST", "/api/proposals", { chainId: 964, safe: SAFE, nonce: String(21 + n), calls: one })).status);
+    }
+    ip = "10.0.0.1";
+    expect(more.slice(0, 30).every((c) => c === 201)).toBe(true);
+    expect(more[30]).toBe(429);
+    // pagination
+    const p1 = await call("GET", `/api/proposals?chainId=964&safe=${SAFE}&limit=20&offset=0`);
+    expect((p1.json.items as unknown[]).length).toBe(20);
+    expect(p1.json.nextOffset).toBe(20);
+    const p3 = await call("GET", `/api/proposals?chainId=964&safe=${SAFE}&limit=20&offset=40`);
+    expect((p3.json.items as unknown[]).length).toBe(10);
+    expect(p3.json.nextOffset).toBeNull();
+    await stopApp();
+  }, 300_000);
 });
