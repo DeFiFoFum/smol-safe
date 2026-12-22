@@ -51,3 +51,21 @@ describe("branding", () => {
     expect(css).not.toMatch(/display|visibility|opacity/);
   });
 });
+
+describe("protected colors", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+  const theme = readFileSync(new URL("../src/app/theme.css", import.meta.url), "utf8");
+
+  it("secure panels and warnings use only scheme-fixed variables", () => {
+    const rules = css.split("\n").filter((l) => /^(\.secure|\.error|\.box-red|\.box-amber|\.box-green)/.test(l));
+    expect(rules.length).toBeGreaterThanOrEqual(7);
+    for (const r of rules) for (const v of r.match(/var\(--[a-z-]+\)/g) ?? []) expect(v).toMatch(/var\(--(secure-[a-z]+|red|redbg|amber|amberbg|green|greenbg)\)/);
+  });
+
+  it("branding never sets a secure or status variable", () => {
+    const hostile = resolveBranding({ BRANDING: "forge", BRANDING_TEXT: "#fff", BRANDING_SURFACE: "#fff", BRANDING_MUTED: "#fff", BRANDING_BACKGROUND: "#fff" });
+    expect(brandingCss(hostile)).not.toMatch(/--secure|--red|--amber|--green/);
+    expect(theme).toMatch(/--secure-fg: #111; --secure-bg: #fff;/);
+  });
+});

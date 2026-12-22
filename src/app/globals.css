@@ -8,7 +8,7 @@ h1 { font-size: 22px; } h2 { font-size: 17px; margin: 0 0 10px; }
 .mono { font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
 .small { font-size: 12px; }
 .muted { color: var(--muted); }
-.error { color: var(--red); }
+.error { color: var(--red); background: var(--secure-bg); }
 .box-red { background: var(--redbg); color: var(--red); border: 1px solid var(--red); padding: 10px 12px; border-radius: 6px; margin: 8px 0; font-weight: 600; }
 .box-amber { background: var(--amberbg); color: var(--amber); border: 1px solid var(--amber); padding: 10px 12px; border-radius: 6px; margin: 8px 0; }
 .box-green { background: var(--greenbg); color: var(--green); border: 1px solid var(--green); padding: 10px 12px; border-radius: 6px; margin: 8px 0; }
@@ -28,3 +28,8 @@ details pre { white-space: pre-wrap; word-break: break-all; }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand img { height: 28px; width: auto; display: block; }
 .env-label { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+/* Hash panels, tx fields and warnings: fixed colors per scheme, never from branding. */
+.secure { color: var(--secure-fg); background: var(--secure-bg); border-color: var(--secure-line); }
+.secure .muted { color: var(--secure-muted); }
+.secure td, .secure th, .secure .call { border-color: var(--secure-line); }
+.secure button.secondary { color: var(--secure-fg); border-color: var(--secure-fg); }

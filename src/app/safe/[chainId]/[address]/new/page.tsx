@@ -190,7 +190,7 @@ function NewProposal() {
         )}
       </section>
 
-      <section>
+      <section className="secure">
         <h2>Preview</h2>
         {preview.error && <div className="box-red">{preview.error}</div>}
         {preview.tx && preview.hashes && (

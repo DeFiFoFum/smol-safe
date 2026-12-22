@@ -7,7 +7,7 @@ import type { SafeState } from "@/lib/verify";
 
 export function SafeInfo({ chainId, safe, state, error }: { chainId: number; safe: Address; state: SafeState | null; error: string | null }) {
   return (
-    <section>
+    <section className="secure">
       <h2>Safe</h2>
       <div className="grid">
         <span className="muted">Address</span>

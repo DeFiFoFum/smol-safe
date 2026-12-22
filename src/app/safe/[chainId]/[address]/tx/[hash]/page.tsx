@@ -205,7 +205,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
 
   return (
     <>
-      <section>
+      <section className="secure">
         <h2>
           Proposal <span className={`badge state-${state}`}>{state}</span>
         </h2>
@@ -249,7 +249,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
         {state === "stale" && <div className="box-red">Nonce {tx.nonce.toString()} was used by another transaction. This proposal can never execute.</div>}
       </section>
 
-      <section>
+      <section className="secure">
         <h2>Hashes (compare these on the hardware wallet and with the batch file)</h2>
         {v && !v.hashOk && <div className="box-red">HASH CHECK FAILED: {v.hashError}. Signing and executing are blocked.</div>}
         {v && v.hashOk && <div className="box-green">safeTxHash computed in this browser equals Safe.getTransactionHash on chain and the stored hash.</div>}
@@ -298,7 +298,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
         })()}
       </section>
 
-      <section>
+      <section className="secure">
         <h2>Safe transaction</h2>
         <div className="grid small">
           <span className="muted">to</span>
@@ -323,7 +323,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
         <CallList calls={safeCalls(tx)} safe={safe} />
       </section>
 
-      <section>
+      <section className="secure">
         <h2>
           Confirmations {v ? `${v.count} of ${v.safe.threshold}` : ""}
         </h2>
@@ -357,7 +357,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
         </table>
       </section>
 
-      <section>
+      <section className="secure">
         <h2>Actions</h2>
         {!account && <div className="box-amber">Connect a wallet to sign or execute.</div>}
         {account && wrongChain && (

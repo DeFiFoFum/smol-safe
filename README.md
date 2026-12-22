@@ -244,7 +244,8 @@ not need to rebuild. The Docker image sets `BRANDING=forge`.
 | `BRANDING_BACKGROUND`, `BRANDING_SURFACE`, `BRANDING_ACCENT`, `BRANDING_ACCENT_TEXT`, `BRANDING_TEXT`, `BRANDING_MUTED`, `BRANDING_BORDER` | CSS colors: `#rrggbb` or `rgb(...)`. |
 
 The app refuses a value that is not a color or not a local path. Branding cannot change the
-red, amber and green warning colors, and it cannot hide the hash panels.
+red, amber and green warning colors. The hash panels, the transaction fields and the warnings
+use fixed text and background colors for each scheme, so branding cannot hide them.
 
 ### Storage
 
