@@ -33,7 +33,7 @@ export interface SafeState {
 }
 
 export async function readSafeState(client: PublicClient, safe: Address, block?: bigint): Promise<SafeState> {
-  const blockNumber = block ?? (await client.getBlockNumber());
+  const blockNumber = block ?? (await client.getBlockNumber({ cacheTime: 0 }));
   const c = { address: safe, abi: SAFE_ABI, blockNumber } as const;
   const [nonce, threshold, owners, version] = await Promise.all([
     client.readContract({ ...c, functionName: "nonce" }),

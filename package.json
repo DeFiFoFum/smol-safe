@@ -10,7 +10,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e:fork": "node --experimental-strip-types scripts/e2e-fork.ts"
+    "e2e:fork": "vitest run --config vitest.e2e.config.ts"
   },
   "engines": {
     "node": ">=22.13"
