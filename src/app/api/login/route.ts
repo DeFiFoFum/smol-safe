@@ -1,23 +1,22 @@
 import { type NextRequest, NextResponse } from "next/server";
 
-import { loginAllowed, recordLoginFailure, recordLoginSuccess } from "@/lib/server/ratelimit";
+import { jsonBody } from "@/lib/server/http";
+import { clientKey, loginLimiter } from "@/lib/server/ratelimit";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/server/session";
 
 export async function POST(req: NextRequest) {
-  const key = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "direct";
-  if (!loginAllowed(key)) return NextResponse.json({ error: "too many attempts, wait 15 minutes" }, { status: 429 });
+  const key = clientKey(req.headers);
+  // Reserve the attempt before any await, so concurrent requests count.
+  if (!loginLimiter.reserve(key)) return NextResponse.json({ error: "too many attempts, wait 15 minutes" }, { status: 429 });
   let password = "";
   try {
-    const body = await req.json();
-    password = typeof body?.password === "string" ? body.password : "";
+    const body = await jsonBody(req, 4_096);
+    password = typeof body.password === "string" ? body.password : "";
   } catch {
-    /* empty password fails below */
+    /* an empty password fails below */
   }
-  if (!password || !(await checkPassword(password))) {
-    recordLoginFailure(key);
-    return NextResponse.json({ error: "wrong password" }, { status: 401 });
-  }
-  recordLoginSuccess(key);
+  if (!password || !(await checkPassword(password))) return NextResponse.json({ error: "wrong password" }, { status: 401 });
+  loginLimiter.reset(key);
   const res = NextResponse.json({ ok: true });
   res.cookies.set(SESSION_COOKIE, await createSessionToken(), {
     httpOnly: true,

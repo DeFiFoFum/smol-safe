@@ -11,6 +11,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   serverExternalPackages: [],
+  // The proxy buffers request bodies; keep that buffer at the largest body a route accepts.
+  experimental: { proxyClientMaxBodySize: "1mb" },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
