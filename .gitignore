@@ -1,3 +1,9 @@
-.parcel-cache
 node_modules
-dist
+.next
+next-env.d.ts
+*.tsbuildinfo
+data/
+.env
+.env.*
+!.env.example
+e2e-out/
