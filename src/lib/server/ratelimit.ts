@@ -3,8 +3,8 @@
  * before the caller awaits anything, so concurrent requests cannot pass the limit together.
  * Keys are client addresses from a trusted proxy header (see clientKey). There is no global
  * cap, so failures from one client never lock out another. The key map is bounded: expired
- * entries are removed, then the oldest entry if the map is still full. A restart clears it;
- * one instance is assumed.
+ * entries are removed, and if the map is still full a new key is refused (fail closed). An
+ * unexpired throttle is never evicted. A restart clears it; one instance is assumed.
  */
 export interface Limiter {
   /** Counts one attempt for `key`. False if the key already used its attempts in the window. */
@@ -32,7 +32,7 @@ export function createLimiter(opts: { max: number; windowMs: number; maxKeys: nu
       }
       if (!hits.has(key) && hits.size >= opts.maxKeys) {
         prune(now);
-        if (hits.size >= opts.maxKeys) hits.delete(hits.keys().next().value!);
+        if (hits.size >= opts.maxKeys) return false;
       }
       list = [...list, now];
       hits.delete(key);

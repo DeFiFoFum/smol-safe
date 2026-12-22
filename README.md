@@ -62,7 +62,10 @@ app with a small server that stores proposals and signatures.
   (safeTxGas, baseGas, gasPrice, gasToken, refundReceiver) must be zero.
 - One shared password protects all pages and API routes. The session is an HMAC-signed,
   httpOnly cookie. Login attempts are limited to 5 for each client in 15 minutes. One client
-  at its limit does not block other clients.
+  at its limit does not block other clients. A limit is never removed before it expires: when
+  the limiter is full, a new client is refused.
+- The server does not start if `APP_PASSWORD`, `SESSION_SECRET` or `APP_ORIGIN` is missing, or
+  in production without `TRUSTED_IP_HEADER` (unless `ALLOW_SHARED_LIMIT=1`).
 - Each POST (login and logout too) must have an `Origin` header equal to `APP_ORIGIN` and the
   media type `application/json`.
 - The proposal creator is verified only if the creator signed a message with the chain, the
@@ -219,7 +222,8 @@ docker run -p 3000:3000 -v smol-safe-data:/data \
 | `APP_PASSWORD` | yes | The shared login password. |
 | `SESSION_SECRET` | yes | HMAC key for the session cookie, 32 characters or more. Use `openssl rand -hex 32`. |
 | `APP_ORIGIN` | yes | The public origin of the app, for example `https://safe.example.org`. Each POST must have this `Origin`. |
-| `TRUSTED_IP_HEADER` | yes, behind a proxy | A header that your reverse proxy sets and clients cannot set, for example `x-real-ip` or `cf-connecting-ip`. For `x-forwarded-for` the app uses the right-most entry. Without it, all clients share one login limit. |
+| `TRUSTED_IP_HEADER` | yes, behind a proxy | A header that your reverse proxy sets and clients cannot set, for example `x-real-ip` or `cf-connecting-ip`. For `x-forwarded-for` the app uses the right-most entry. Without it, all clients share one login limit, and in production the server refuses to start. |
+| `ALLOW_SHARED_LIMIT` | no | Set to `1` to start in production without `TRUSTED_IP_HEADER` and accept one shared limit. |
 | `RPC_MAX_CONCURRENCY` | no | Server RPC requests at the same time. Default 8. |
 | `DB_PATH` | no | SQLite file. Default in Docker: `/data/smol-safe.sqlite`. |
 | `COOKIE_SECURE` | no | Default `true`. Serve the app over HTTPS. |

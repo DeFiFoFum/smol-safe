@@ -36,10 +36,15 @@ describe("login limiter", () => {
     expect(l.reserve("a", 1_501)).toBe(true);
   });
 
-  it("bounds the key map", () => {
+  it("bounds the key map, fails closed when full and never evicts an active throttle", () => {
     const l = createLimiter({ max: 5, windowMs: 60_000, maxKeys: 1_000 });
-    for (let i = 0; i < 20_000; i++) l.reserve(`k${i}`, i);
+    for (let i = 0; i < 5; i++) l.reserve("victim-throttled", 0);
+    expect(l.reserve("victim-throttled", 1)).toBe(false);
+    for (let i = 0; i < 20_000; i++) l.reserve(`k${i}`, 2);
     expect(l.size()).toBeLessThanOrEqual(1_000);
+    expect(l.reserve("brand-new", 3)).toBe(false);
+    expect(l.reserve("victim-throttled", 4)).toBe(false);
+    expect(l.reserve("brand-new", 70_000)).toBe(true);
     const e = createLimiter({ max: 5, windowMs: 10, maxKeys: 10 });
     for (let i = 0; i < 10; i++) e.reserve(`old${i}`, 0);
     e.reserve("new", 100);
@@ -156,5 +161,20 @@ describe("RPC concurrency bound", () => {
       ),
     );
     expect(peak).toBe(3);
+  });
+});
+
+describe("startup checks", async () => {
+  const { startupProblems } = await import("../src/lib/server/startup");
+  const good = { APP_PASSWORD: "x", SESSION_SECRET: "s".repeat(32), APP_ORIGIN: "https://safe.example.org", NODE_ENV: "production", TRUSTED_IP_HEADER: "x-real-ip" };
+  it("accepts a full production setup", () => expect(startupProblems(good)).toEqual([]));
+  it("refuses production without TRUSTED_IP_HEADER unless ALLOW_SHARED_LIMIT=1", () => {
+    expect(startupProblems({ ...good, TRUSTED_IP_HEADER: undefined }).join()).toMatch(/TRUSTED_IP_HEADER/);
+    expect(startupProblems({ ...good, TRUSTED_IP_HEADER: undefined, ALLOW_SHARED_LIMIT: "1" })).toEqual([]);
+  });
+  it("refuses missing secrets and a bad origin", () => {
+    expect(startupProblems({ ...good, APP_PASSWORD: "" }).length).toBe(1);
+    expect(startupProblems({ ...good, SESSION_SECRET: "short" }).length).toBe(1);
+    expect(startupProblems({ ...good, APP_ORIGIN: "https://safe.example.org/path" }).length).toBe(1);
   });
 });

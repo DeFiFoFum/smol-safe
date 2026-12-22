@@ -214,6 +214,29 @@ afterAll(async () => {
   await rpc("evm_revert", [snapshot]);
 });
 
+describe("startup", () => {
+  it("refuses to start in production without TRUSTED_IP_HEADER", async () => {
+    const p = spawn("node_modules/.bin/next", ["start", "-p", String(PORT + 1), "-H", "127.0.0.1"], {
+      env: { ...process.env, NODE_ENV: "production", APP_PASSWORD: "x", SESSION_SECRET: "s".repeat(40), APP_ORIGIN: `http://127.0.0.1:${PORT + 1}`, TRUSTED_IP_HEADER: "", DB_PATH: join(tmpdir(), "smol-startup.sqlite") },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let err = "";
+    p.stderr?.on("data", (d) => (err += String(d)));
+    const code = await new Promise<number | null>((r) => {
+      const t = setTimeout(() => {
+        p.kill("SIGKILL");
+        r(null);
+      }, 30_000);
+      p.on("exit", (c) => {
+        clearTimeout(t);
+        r(c);
+      });
+    });
+    expect(code).toBe(1);
+    expect(err).toMatch(/TRUSTED_IP_HEADER/);
+  }, 60_000);
+});
+
 describe("auth", () => {
   it("every route needs a session", async () => {
     await startApp();
