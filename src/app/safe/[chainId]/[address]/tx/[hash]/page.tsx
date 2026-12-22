@@ -171,6 +171,8 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
         functionName: "execTransaction",
         args: [...safeTxArgs(vtx), nv.signatureBytes],
       });
+      const nonceNow = await pc.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce", blockNumber: await pc.getBlockNumber({ cacheTime: 0 }) });
+      if (nonceNow !== vtx.nonce) throw new Error(`blocked: the Safe nonce is now ${nonceNow}, not ${vtx.nonce}`);
       const h = await walletClient(chainId).writeContract(request);
       setNote(`execTransaction sent: ${h}. Waiting for the receipt...`);
       const r = await pc.waitForTransactionReceipt({ hash: h });
@@ -194,7 +196,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
   const approvedOnchain = !!account && !!v?.approvals.includes(account);
   const alreadySigned = signedOffchain || approvedOnchain;
   const state = v
-    ? proposalState({ nonce: tx.nonce, chainNonce: v.safe.nonce, executed: !!data.proposal.executedTxHash || data.state === "executed", confirmations: v.count - (v.executorPrevalidated ? 1 : 0), threshold: v.safe.threshold })
+    ? proposalState({ nonce: tx.nonce, chainNonce: v.safe.nonce, executed: !!data.proposal.executedTxHash || data.state === "executed", confirmations: v.count, threshold: v.safe.threshold })
     : data.state;
   const blocked = !v || !v.hashOk;
   const open = state !== "executed" && state !== "stale";
@@ -323,7 +325,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
 
       <section>
         <h2>
-          Confirmations {v ? `${v.count - (v.executorPrevalidated ? 1 : 0)} of ${v.safe.threshold}` : ""}
+          Confirmations {v ? `${v.count} of ${v.safe.threshold}` : ""}
         </h2>
         <table>
           <thead>
@@ -351,13 +353,6 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
                 <td>approvedHashes is set</td>
               </tr>
             ))}
-            {v?.executorPrevalidated && account && (
-              <tr>
-                <td className="mono small">{account}</td>
-                <td>you, as the sender of execTransaction</td>
-                <td>counts only if you execute</td>
-              </tr>
-            )}
           </tbody>
         </table>
       </section>
@@ -392,8 +387,11 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
         </div>
         {v && !v.canExecute && open && !blocked && (
           <p className="small muted">
-            Execute needs {v.safe.threshold.toString()} valid confirmations at the current nonce. It has {v.count}
-            {v.executorPrevalidated ? " (this count includes you as the sender)" : ""}.
+            Execute needs {v.safe.threshold.toString()} valid confirmations at the current nonce. It has {v.count}. Owners must
+            sign (or approveHash) first; the sender of the transaction does not count by itself.
+            {v.executorApprovalUnbound
+              ? " Your own approveHash does not count when you send the transaction, because the Safe accepts it for the sender with any hash. Sign, or execute from another account."
+              : ""}
           </p>
         )}
         {alreadySigned && <p className="small muted">You have confirmed this proposal.</p>}

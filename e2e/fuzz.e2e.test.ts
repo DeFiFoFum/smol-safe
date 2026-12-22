@@ -267,6 +267,7 @@ describe("3. signatures: app decision vs checkNSignatures", () => {
       const td = safeTxTypedData(964, s.address, tx);
       const otherTd = safeTxTypedData(964, s.address, buildSafeTx(964, c.calls, s.nonce + 1n));
       const truth = new Set<Address>();
+      const validSigners = new Set<Address>();
       const stored: StoredSignature[] = [];
       for (const e of c.entries) {
         const owner = s.owners[e.who % s.owners.length];
@@ -274,9 +275,11 @@ describe("3. signatures: app decision vs checkNSignatures", () => {
         if (e.kind === "eip712") {
           stored.push({ signer: owner.address, signature: normalizeSignature(await owner.signTypedData(td), "eip712") });
           truth.add(owner.address);
+          validSigners.add(owner.address);
         } else if (e.kind === "eth_sign") {
           stored.push({ signer: owner.address, signature: normalizeSignature(await owner.signMessage({ message: { raw: h.safeTxHash } }), "eth_sign") });
           truth.add(owner.address);
+          validSigners.add(owner.address);
         } else if (e.kind === "nonOwner" && non) {
           stored.push({ signer: non.address, signature: normalizeSignature(await non.signTypedData(td), "eip712") });
         } else if (e.kind === "wrongHash") {
@@ -300,14 +303,18 @@ describe("3. signatures: app decision vs checkNSignatures", () => {
       let executor: Address | undefined;
       if (c.executor === "owner") executor = s.owners[c.executorWho % s.owners.length].address;
       if (c.executor === "nonOwner" && s.nonOwners.length) executor = s.nonOwners[c.executorWho % s.nonOwners.length].address;
-      if (executor && s.owners.some((o) => o.address === executor)) truth.add(executor);
+      // The sender never counts by itself. Its own approveHash does not count either when it sends:
+      // the Safe accepts that v = 1 entry for msg.sender with any hash.
+      const usable = new Set(truth);
+      if (executor && approvers.some((o) => o.address === executor) && !validSigners.has(executor)) usable.delete(executor);
+
       const outsider = ACCOUNTS.find((a) => !s.owners.includes(a))?.address ?? "0x000000000000000000000000000000000000dEaD";
       const from = executor ?? outsider;
 
       const v = await verifyProposal({ client: pc, chainId: 964, safe: s.address, tx, storedSafeTxHash: h.safeTxHash, signatures: stored, executor });
       expect(v.hashOk).toBe(true);
       expect(new Set(v.confirmations.map((x) => x.signer))).toEqual(truth);
-      const expectExec = truth.size >= s.threshold;
+      const expectExec = usable.size >= s.threshold;
       expect(v.canExecute).toBe(expectExec);
 
       const call = (sigs: Hex, req: number, account: Address) =>
@@ -319,10 +326,15 @@ describe("3. signatures: app decision vs checkNSignatures", () => {
       if (v.canExecute) {
         positives++;
         expect(await call(v.signatureBytes!, s.threshold, from)).toBe(true);
+        // No entry in the bytes may be a v = 1 entry for the sender.
+        for (let k = 0; k < s.threshold; k++) {
+          const chunk = v.signatureBytes!.slice(2 + k * 130, 2 + (k + 1) * 130);
+          if (chunk.endsWith("01") && executor) expect(chunk.slice(24, 64)).not.toBe(executor.slice(2).toLowerCase());
+        }
       } else {
         negatives++;
         // Every valid confirmation the app found, sorted, is still not enough for the contract.
-        const sorted = [...v.confirmations].sort((a, b) => (BigInt(a.signer) < BigInt(b.signer) ? -1 : 1));
+        const sorted = [...v.confirmations].filter((x) => usable.has(x.signer)).sort((a, b) => (BigInt(a.signer) < BigInt(b.signer) ? -1 : 1));
         expect(await call(sorted.length ? concatHex(sorted.map((x) => x.data)) : "0x", s.threshold, from)).toBe(false);
       }
       // Each stored signature on its own: the app and the contract must agree on validity.

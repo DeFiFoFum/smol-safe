@@ -76,7 +76,8 @@ export interface Verification {
   approvals: Address[];
   /** Valid owner confirmations: off-chain signatures and on-chain approvals, one per owner. */
   confirmations: SignatureEntry[];
-  executorPrevalidated: boolean;
+  /** The executor's own approveHash was left out: from that account it is not bound to the hash. */
+  executorApprovalUnbound: boolean;
   count: number;
   nonceMatches: boolean;
   canExecute: boolean;
@@ -91,7 +92,7 @@ export async function verifyProposal(args: {
   tx: SafeTx;
   storedSafeTxHash: Hex;
   signatures: StoredSignature[];
-  /** The connected account that would send execTransaction; it counts as a v = 1 owner entry. */
+  /** The connected account that would send execTransaction. It never counts as a confirmation. */
   executor?: Address;
 }): Promise<Verification> {
   const { client, chainId, tx } = args;
@@ -147,22 +148,20 @@ export async function verifyProposal(args: {
   const approvals = state.owners.filter((_, i) => approved[i] !== 0n);
   for (const o of approvals) if (!confirmations.has(o)) confirmations.set(o, { signer: o, data: approvedHashSignature(o) });
 
-  let executorPrevalidated = false;
-  if (args.executor) {
-    const ex = getAddress(args.executor);
-    if (owners.has(ex) && !confirmations.has(ex)) {
-      confirmations.set(ex, { signer: ex, data: approvedHashSignature(ex) });
-      executorPrevalidated = true;
-    }
-  }
-
+  // No v = 1 entry is ever built for the sender: the Safe accepts it for msg.sender with any hash,
+  // so it would let the same calls execute again at a later nonce. Every entry used must be bound
+  // to this safeTxHash. An approveHash entry of the sender is not bound either (the Safe checks
+  // msg.sender first), so it is not used when that owner sends the transaction.
+  const ex = args.executor ? getAddress(args.executor) : null;
   const list = [...confirmations.values()];
+  const usable = list.filter((c) => !(ex && c.signer === ex && approvals.includes(c.signer) && c.data === approvedHashSignature(c.signer)));
+  const executorApprovalUnbound = usable.length < list.length;
   const count = list.length;
   const nonceMatches = tx.nonce === state.nonce;
-  const canExecute = hashOk && nonceMatches && state.threshold > 0n && BigInt(count) >= state.threshold;
+  const canExecute = hashOk && nonceMatches && state.threshold > 0n && BigInt(usable.length) >= state.threshold;
   let signatureBytes: Hex | null = null;
   if (canExecute) {
-    const sorted = [...list].sort((a, b) => (BigInt(a.signer) < BigInt(b.signer) ? -1 : 1));
+    const sorted = [...usable].sort((a, b) => (BigInt(a.signer) < BigInt(b.signer) ? -1 : 1));
     signatureBytes = buildSignatureBytes(sorted.slice(0, Number(state.threshold)));
   }
 
@@ -176,7 +175,7 @@ export async function verifyProposal(args: {
     signatures: checks,
     approvals,
     confirmations: list,
-    executorPrevalidated,
+    executorApprovalUnbound,
     count,
     nonceMatches,
     canExecute,

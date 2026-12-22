@@ -52,6 +52,12 @@ app with a small server that stores proposals and signatures.
 - The server also checks each signature before it stores it: it recomputes the hash from the
   stored fields, compares it with `Safe.getTransactionHash`, recovers the signer, checks
   `isOwner`, and rejects a duplicate.
+- Each confirmation used for execution is bound to the checked safeTxHash: an EIP-712 or
+  personal_sign signature, or `approvedHashes` on chain. The app never counts the account that
+  sends execTransaction by itself, and it does not use that account's own approveHash, because
+  the Safe accepts both for the sender with any hash. So an owner at threshold 1 must sign first.
+  Right before it sends, the page reads the Safe nonce again and stops if it changed. This
+  prevents a second execution of the same calls at a later nonce.
 - A delegatecall (operation 1) is allowed only to MultiSendCallOnly. The gas refund fields
   (safeTxGas, baseGas, gasPrice, gasToken, refundReceiver) must be zero.
 - One shared password protects all pages and API routes. The session is an HMAC-signed,
@@ -129,7 +135,7 @@ You can create a proposal in three ways:
 4. If your wallet cannot sign typed data, use **Sign the hash (personal_sign fallback)**. The
    device then shows the safeTxHash. The app stores this signature with v + 4, as the Safe needs.
 5. **Approve on chain (approveHash)** is a fallback that costs gas. The app counts it with the
-   off-chain signatures.
+   off-chain signatures, but not when the same owner then sends execTransaction.
 
 ### Hardware wallet paths
 

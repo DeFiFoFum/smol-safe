@@ -285,6 +285,10 @@ describe("(a) threshold 1, the live state: one owner signs, a non-owner executes
     expect(created.status).toBe(201);
     expect(created.json.safeTxHash).toBe(GOLDEN);
 
+    // The owner as sender does not count by itself: it must sign first.
+    const ownerOnly = await clientVerify(KA.address);
+    expect(ownerOnly.v.canExecute).toBe(false);
+    expect(ownerOnly.v.signatureBytes).toBeNull();
     const before = await clientVerify(KC.address);
     expect(before.v.hashOk).toBe(true);
     expect(before.v.onchainHash).toBe(GOLDEN);
@@ -299,6 +303,24 @@ describe("(a) threshold 1, the live state: one owner signs, a non-owner executes
     const { receipt } = await execAs(KC, v.signatureBytes!);
     expect(receipt.status).toBe("success");
     await checkStateAfter();
+
+    // Replay: the same proposal again after it executed at nonce 21.
+    const again = await clientVerify(KA.address);
+    expect(again.v.nonceMatches).toBe(false);
+    expect(again.v.canExecute).toBe(false);
+    const at22 = buildSafeTx(964, calls, NONCE + 1n);
+    // The app's signature bytes are bound to the nonce 21 hash, so they fail at nonce 22.
+    await expect(
+      pc.simulateContract({ account: KA, address: SAFE, abi: SAFE_ABI, functionName: "execTransaction", args: [...safeTxArgs(at22), v.signatureBytes!] }),
+    ).rejects.toThrow(/GS026/);
+    // The sender shortcut (v = 1 for msg.sender) that the app no longer builds would pass at any nonce.
+    await pc.simulateContract({
+      account: KA,
+      address: SAFE,
+      abi: SAFE_ABI,
+      functionName: "execTransaction",
+      args: [...safeTxArgs(at22), approvedHashSignature(KA.address)],
+    });
 
     // No execution report is posted: the server finds ExecutionSuccess(safeTxHash) on its own.
     const g = await call("GET", `/api/proposals/${GOLDEN}`);
