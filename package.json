@@ -10,7 +10,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e:fork": "vitest run --config vitest.e2e.config.ts"
+    "e2e:fork": "vitest run --config vitest.e2e.config.ts e2e/fork.e2e.test.ts",
+    "fuzz:fork": "vitest run --config vitest.e2e.config.ts e2e/fuzz.e2e.test.ts"
   },
   "engines": {
     "node": ">=22.13"
@@ -26,6 +27,7 @@
     "@types/node": "22.20.8",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "fast-check": "4.11.0",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   }

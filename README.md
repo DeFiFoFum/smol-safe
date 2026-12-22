@@ -176,6 +176,25 @@ FORK_RPC=http://127.0.0.1:8556 pnpm e2e:fork
 The test impersonates the Safe on the fork to change its owners. Never point `FORK_RPC` at a real
 network.
 
+### Differential fuzz (fork only)
+
+`e2e/fuzz.e2e.test.ts` compares the app code with the real Safe v1.4.1 contracts on the fork. It
+deploys test Safes and does not need the precompiles. It is not part of CI.
+
+```sh
+FORK_RPC=http://127.0.0.1:8556 FUZZ_SEED=20261222 FUZZ_RUNS=1000 pnpm fuzz:fork
+```
+
+| Property | What must be equal |
+|----------|--------------------|
+| Hash | App safeTxHash, domain hash and encoded data = `getTransactionHash`, `domainSeparator`, `encodeTransactionData`, for random fields. |
+| MultiSend | Encode then decode gives the same 1 to 20 calls. A random batch executed on chain makes exactly those calls, in order. |
+| Signatures | The app says "executable" exactly when `checkNSignatures` accepts. Each stored signature is valid in the app exactly when it is valid on chain. Mixes include EIP-712, eth_sign, approveHash, non-owners, duplicates, wrong hash, wrong v. |
+| Decode | A decoded call always has the selector and the bytes of the raw data, also with a hostile 4byte answer. |
+
+The results (seeds and counts) go to `e2e-out/fuzz-results.txt`. To replay a failure, run again
+with the same `FUZZ_SEED`.
+
 ## Deploy
 
 The app builds to a Next.js standalone server. The repository has a Dockerfile.
