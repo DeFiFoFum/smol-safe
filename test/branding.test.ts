@@ -27,9 +27,22 @@ describe("branding", () => {
 
   it("rejects bad values instead of injecting them", () => {
     expect(() => resolveBranding({ BRANDING_BACKGROUND: "red; } .box-red { display: none" })).toThrow(/color/);
-    expect(() => resolveBranding({ BRANDING_LOGO: "https://cdn.example/logo.svg" })).toThrow(/public/);
-    expect(() => resolveBranding({ BRANDING_LOGO: "/../secret" })).toThrow(/public/);
+    expect(() => resolveBranding({ BRANDING_LOGO: "https://cdn.example/logo.svg" })).toThrow(/branding/);
+    expect(() => resolveBranding({ BRANDING_LOGO: "/../secret" })).toThrow(/branding/);
     expect(() => resolveBranding({ BRANDING: "nope" })).toThrow(/preset/);
+    for (const bad of [
+      "//example.com/logo.svg",
+      "/branding//example.com/logo.svg",
+      "https://example.com/branding/logo.svg",
+      "/branding/logo.svg?x=1",
+      "/branding/logo.html",
+      "/api/proposals",
+      "/branding/../secret.svg",
+      "/branding/.hidden.svg",
+      "\\\\example.com\\logo.svg",
+    ])
+      expect(() => resolveBranding({ BRANDING_LOGO: bad })).toThrow(/branding/);
+    expect(resolveBranding({ BRANDING_LOGO: "/branding/acme/logo.png" }).logo).toBe("/branding/acme/logo.png");
   });
 
   it("brand CSS never sets the status colors", () => {

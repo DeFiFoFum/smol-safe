@@ -62,7 +62,8 @@ export const FORGE_BRANDING: Branding = {
 export const PRESETS: Record<string, Branding> = { default: DEFAULT_BRANDING, forge: FORGE_BRANDING };
 
 const COLOR = /^(#[0-9a-fA-F]{3,8}|rgba?\(\s*[0-9.%\s,/]+\))$/;
-const ASSET = /^\/[A-Za-z0-9._/-]+$/;
+/** One leading slash, under /branding/, plain path segments, an image extension. */
+const ASSET = /^\/branding(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+\.(svg|png|ico|webp)$/;
 
 function color(v: string | undefined, fallback: string | null): string | null {
   if (v === undefined || v === "") return fallback;
@@ -72,7 +73,7 @@ function color(v: string | undefined, fallback: string | null): string | null {
 
 function asset(v: string | undefined, fallback: string | null): string | null {
   if (v === undefined || v === "") return fallback;
-  if (!ASSET.test(v) || v.includes("..")) throw new Error(`branding asset "${v}" must be a path under public/`);
+  if (!ASSET.test(v) || v.includes("..") || v.includes("//")) throw new Error(`branding asset "${v}" must be a .svg, .png, .ico or .webp path under /branding/`);
   return v;
 }
 
