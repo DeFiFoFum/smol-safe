@@ -1,0 +1,142 @@
+"use client";
+
+/**
+ * Injected browser wallet (Rabby, MetaMask, or any EIP-1193 provider). Hardware wallets sign
+ * through it. The app holds no key.
+ */
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  type Address,
+  type EIP1193Provider,
+  type PublicClient,
+  type WalletClient,
+  createPublicClient,
+  createWalletClient,
+  custom,
+  getAddress,
+  http,
+  numberToHex,
+} from "viem";
+
+import { chainConfig } from "@/lib/chains";
+
+declare global {
+  interface Window {
+    ethereum?: EIP1193Provider;
+  }
+}
+
+/** Optional browser RPC overrides. Next.js inlines only literal NEXT_PUBLIC_ names. */
+const PUBLIC_RPC: Record<number, string | undefined> = {
+  964: process.env.NEXT_PUBLIC_RPC_URL_964,
+  945: process.env.NEXT_PUBLIC_RPC_URL_945,
+};
+
+interface WalletState {
+  account: Address | null;
+  chainId: number | null;
+  connect: () => Promise<void>;
+  switchChain: (chainId: number) => Promise<void>;
+  walletClient: (chainId: number) => WalletClient;
+  /** Reads through the wallet when it is on `chainId`, else through the chain's public RPC. */
+  publicClient: (chainId: number) => PublicClient;
+}
+
+const Ctx = createContext<WalletState | null>(null);
+
+export function useWallet(): WalletState {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("WalletProvider missing");
+  return v;
+}
+
+function provider(): EIP1193Provider {
+  if (typeof window === "undefined" || !window.ethereum) throw new Error("no browser wallet found (install Rabby or MetaMask)");
+  return window.ethereum;
+}
+
+export function WalletProvider({ children }: { children: React.ReactNode }) {
+  const [account, setAccount] = useState<Address | null>(null);
+  const [chainId, setChainId] = useState<number | null>(null);
+
+  useEffect(() => {
+    const eth = typeof window !== "undefined" ? window.ethereum : undefined;
+    if (!eth) return;
+    const onAccounts = (a: string[]) => setAccount(a[0] ? getAddress(a[0]) : null);
+    const onChain = (c: string) => setChainId(Number(c));
+    eth.request({ method: "eth_accounts" }).then((a) => onAccounts(a as string[])).catch(() => {});
+    eth.request({ method: "eth_chainId" }).then((c) => onChain(c as string)).catch(() => {});
+    eth.on?.("accountsChanged", onAccounts);
+    eth.on?.("chainChanged", onChain);
+    return () => {
+      eth.removeListener?.("accountsChanged", onAccounts);
+      eth.removeListener?.("chainChanged", onChain);
+    };
+  }, []);
+
+  const connect = useCallback(async () => {
+    const a = (await provider().request({ method: "eth_requestAccounts" })) as string[];
+    setAccount(a[0] ? getAddress(a[0]) : null);
+    setChainId(Number(await provider().request({ method: "eth_chainId" })));
+  }, []);
+
+  const switchChain = useCallback(async (id: number) => {
+    const chain = chainConfig(id).chain;
+    try {
+      await provider().request({ method: "wallet_switchEthereumChain", params: [{ chainId: numberToHex(id) }] });
+    } catch (e) {
+      if ((e as { code?: number }).code !== 4902) throw e;
+      await provider().request({
+        method: "wallet_addEthereumChain",
+        params: [
+          {
+            chainId: numberToHex(id),
+            chainName: chain.name,
+            nativeCurrency: chain.nativeCurrency,
+            rpcUrls: [...chain.rpcUrls.default.http],
+          },
+        ],
+      });
+    }
+    setChainId(Number(await provider().request({ method: "eth_chainId" })));
+  }, []);
+
+  const value = useMemo<WalletState>(
+    () => ({
+      account,
+      chainId,
+      connect,
+      switchChain,
+      walletClient: (id) => {
+        if (chainId !== id) throw new Error(`switch the wallet to chain ${id} first`);
+        return createWalletClient({ chain: chainConfig(id).chain, transport: custom(provider()) });
+      },
+      publicClient: (id) => {
+        const chain = chainConfig(id).chain;
+        if (chainId === id && typeof window !== "undefined" && window.ethereum)
+          return createPublicClient({ chain, transport: custom(window.ethereum) });
+        return createPublicClient({ chain, transport: http(PUBLIC_RPC[id] || chain.rpcUrls.default.http[0]) });
+      },
+    }),
+    [account, chainId, connect, switchChain],
+  );
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function WalletButton() {
+  const { account, chainId, connect } = useWallet();
+  const [err, setErr] = useState<string | null>(null);
+  if (account)
+    return (
+      <span className="mono small">
+        {account} on chain {chainId ?? "?"}
+      </span>
+    );
+  return (
+    <span>
+      <button onClick={() => connect().catch((e) => setErr((e as Error).message))}>Connect wallet</button>
+      {err && <span className="error small"> {err}</span>}
+    </span>
+  );
+}
