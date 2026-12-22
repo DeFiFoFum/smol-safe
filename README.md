@@ -169,6 +169,26 @@ docker run -p 3000:3000 -v smol-safe-data:/data \
 | `RPC_URL_964`, `RPC_URL_945` | no | Server RPC. Default: the public keyless Bittensor RPC. A keyed URL here stays on the server. |
 | `NEXT_PUBLIC_RPC_URL_964`, `NEXT_PUBLIC_RPC_URL_945` | no | Browser RPC when no wallet is on the chain. This value is public: never put a key here. Set it at build time. |
 
+### Branding
+
+The branding config is `src/branding.config.ts`. It has two presets: `default` (the plain look)
+and `forge` (Forge name, logo, favicon and colors). The images are in `public/branding/`.
+
+The server reads the branding env vars on each request. To change them, restart the app. You do
+not need to rebuild. The Docker image sets `BRANDING=forge`.
+
+| Name | Description |
+|------|-------------|
+| `BRANDING` | Preset: `default` or `forge`. |
+| `BRANDING_APP_NAME` | App name in the header and the page title. |
+| `BRANDING_ENV_LABEL` | Small label in the header, for example `Forge 964 mainnet`. |
+| `BRANDING_LOGO`, `BRANDING_FAVICON`, `BRANDING_ICON` | Paths under `public/`, for example `/branding/forge/logo.svg`. |
+| `BRANDING_SCHEME` | `auto`, `light` or `dark`. |
+| `BRANDING_BACKGROUND`, `BRANDING_SURFACE`, `BRANDING_ACCENT`, `BRANDING_ACCENT_TEXT`, `BRANDING_TEXT`, `BRANDING_MUTED`, `BRANDING_BORDER` | CSS colors: `#rrggbb` or `rgb(...)`. |
+
+The app refuses a value that is not a color or not a local path. Branding cannot change the
+red, amber and green warning colors, and it cannot hide the hash panels.
+
 ### Storage
 
 - Mount a persistent volume at `/data`. The SQLite file holds the proposals and the signatures.

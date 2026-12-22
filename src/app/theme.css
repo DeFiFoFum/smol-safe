@@ -1,0 +1,24 @@
+/*
+ * Scheme variables. Brand variables (--bg, --fg, --muted, --line, --surface, --accent,
+ * --accent-fg) can be replaced by the branding config. Status variables (--red, --amber,
+ * --green and their backgrounds) follow the scheme only, so branding cannot restyle a warning.
+ */
+:root,
+html[data-scheme="light"] {
+  color-scheme: light;
+  --bg: #fff; --fg: #111; --muted: #666; --line: #ddd; --surface: transparent;
+  --accent: var(--fg); --accent-fg: var(--bg);
+  --red: #b00020; --redbg: #fdecee; --amber: #8a5a00; --amberbg: #fff4dc; --green: #0a6b2e; --greenbg: #e6f6ec;
+}
+html[data-scheme="auto"] { color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  html[data-scheme="auto"] {
+    --bg: #121212; --fg: #eee; --muted: #9a9a9a; --line: #333;
+    --red: #ff6b81; --redbg: #3a1218; --amber: #ffc14d; --amberbg: #3a2a08; --green: #5fd38d; --greenbg: #0f2e1b;
+  }
+}
+html[data-scheme="dark"] {
+  color-scheme: dark;
+  --bg: #121212; --fg: #eee; --muted: #9a9a9a; --line: #333;
+  --red: #ff6b81; --redbg: #3a1218; --amber: #ffc14d; --amberbg: #3a2a08; --green: #5fd38d; --greenbg: #0f2e1b;
+}
