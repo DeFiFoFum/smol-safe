@@ -14,6 +14,7 @@ interface ListItem {
   nonce: string;
   title: string;
   createdBy: string;
+  creatorSigned: boolean;
   createdAt: number;
   signatures: number;
   state: string;
@@ -30,13 +31,21 @@ function SafeView({ chainId, address }: { chainId: number; address: string }) {
   const safe = getAddress(address);
   const { state, error } = useSafeState(chainId, safe);
   const [items, setItems] = useState<ListItem[] | null>(null);
+  const [next, setNext] = useState<number | null>(null);
   const [listErr, setListErr] = useState<string | null>(null);
 
-  useEffect(() => {
-    api<ListItem[]>(`/api/proposals?chainId=${chainId}&safe=${safe}`)
-      .then(setItems)
+  const loadPage = (offset: number) =>
+    api<{ items: ListItem[]; nextOffset: number | null }>(`/api/proposals?chainId=${chainId}&safe=${safe}&limit=25&offset=${offset}`)
+      .then((r) => {
+        setItems((prev) => (offset === 0 ? r.items : [...(prev ?? []), ...r.items]));
+        setNext(r.nextOffset);
+      })
       .catch((e) => setListErr((e as Error).message));
-  }, [chainId, safe]);
+
+  useEffect(() => {
+    setItems(null);
+    loadPage(0);
+  }, [chainId, safe]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>
@@ -60,6 +69,7 @@ function SafeView({ chainId, address }: { chainId: number; address: string }) {
                 <th>Nonce</th>
                 <th>State</th>
                 <th>Title</th>
+                <th>Creator</th>
                 <th>Signatures</th>
                 <th>safeTxHash</th>
               </tr>
@@ -72,6 +82,10 @@ function SafeView({ chainId, address }: { chainId: number; address: string }) {
                     <span className={`badge state-${p.state}`}>{p.state}</span>
                   </td>
                   <td>{p.title || <span className="muted">(no title)</span>}</td>
+                  <td className="mono small">
+                    {p.createdBy}
+                    {!p.creatorSigned && <div className="error">unverified claim</div>}
+                  </td>
                   <td>{p.signatures}</td>
                   <td className="mono small">
                     <Link href={`/safe/${chainId}/${safe}/tx/${p.safeTxHash}`}>{p.safeTxHash}</Link>
@@ -80,6 +94,13 @@ function SafeView({ chainId, address }: { chainId: number; address: string }) {
               ))}
             </tbody>
           </table>
+        )}
+        {next !== null && (
+          <p>
+            <button className="secondary" onClick={() => loadPage(next)}>
+              Load more
+            </button>
+          </p>
         )}
         <p className="small muted">
           The list state uses off-chain signatures only. Open a proposal for the full check with on-chain approvals.

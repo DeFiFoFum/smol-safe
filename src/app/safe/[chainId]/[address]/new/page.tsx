@@ -9,6 +9,7 @@ import { SafeInfo } from "@/components/SafeInfo";
 import { api, useSafeState } from "@/components/useSafe";
 import { useWallet } from "@/components/wallet";
 import { isSupportedChain } from "@/lib/chains";
+import { creatorMessage } from "@/lib/creator";
 import { type Call, assertSafeTxPolicy, buildSafeTx, safeTxHashes } from "@/lib/safe";
 import { SAFE_ABI, SENTINEL_OWNERS } from "@/lib/safeAbi";
 import { callToJson } from "@/lib/serialize";
@@ -46,7 +47,8 @@ function NewProposal() {
   const safe = getAddress(params.address) as Address;
   const search = useSearchParams();
   const router = useRouter();
-  const { account } = useWallet();
+  const { account, walletClient } = useWallet();
+  const [signCreator, setSignCreator] = useState(true);
   const { state, error } = useSafeState(chainId, safe);
 
   const [rows, setRows] = useState<Row[]>([EMPTY]);
@@ -106,9 +108,13 @@ function NewProposal() {
     setBusy(true);
     setMsg(null);
     try {
+      let creatorSignature: Hex | undefined;
+      if (account && signCreator) {
+        creatorSignature = await walletClient(chainId).signMessage({ account, message: creatorMessage(chainId, safe, preview.hashes!.safeTxHash) });
+      }
       const r = await api<{ safeTxHash: string }>("/api/proposals", {
         method: "POST",
-        body: JSON.stringify({ chainId, safe, nonce, title, createdBy: account ?? undefined, calls: preview.calls.map(callToJson) }),
+        body: JSON.stringify({ chainId, safe, nonce, title, createdBy: account ?? undefined, creatorSignature, calls: preview.calls.map(callToJson) }),
       });
       if (r.safeTxHash !== preview.hashes!.safeTxHash) throw new Error("the server returned another safeTxHash");
       router.push(`/safe/${chainId}/${safe}/tx/${r.safeTxHash}`);
@@ -205,6 +211,15 @@ function NewProposal() {
               </span>
             </p>
           </>
+        )}
+        {account ? (
+          <label className="row small">
+            <input type="checkbox" style={{ width: "auto" }} checked={signCreator} onChange={(e) => setSignCreator(e.target.checked)} />
+            Sign a creator message with {account} (a personal_sign of the chain, Safe and safeTxHash). Without it, the creator shows as an
+            unverified claim.
+          </label>
+        ) : (
+          <p className="small muted">No wallet is connected. The proposal will have no verified creator.</p>
         )}
         <p className="row">
           <button onClick={submit} disabled={!preview.tx || busy || !state}>

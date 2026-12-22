@@ -1,14 +1,16 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type Address, type Hex, getAddress } from "viem";
 
 import { CallList } from "@/components/CallView";
 import { api } from "@/components/useSafe";
 import { useWallet } from "@/components/wallet";
 import { chainConfig, isSupportedChain } from "@/lib/chains";
-import { type SafeTx, callsOf, safeTxArgs, safeTxTypedData } from "@/lib/safe";
+import { castCommands } from "@/lib/cli";
+import { recoverCreator } from "@/lib/creator";
+import { type SafeTx, callsOf, safeTxArgs, safeTxTypedData, sameSafeTx } from "@/lib/safe";
 import { SAFE_ABI } from "@/lib/safeAbi";
 import { type SafeTxJson, txFromJson } from "@/lib/serialize";
 import { type SignatureKind, normalizeSignature, recoverSafeSigner } from "@/lib/signatures";
@@ -23,6 +25,7 @@ interface ApiProposal {
     tx: SafeTxJson;
     title: string;
     createdBy: string;
+    creatorSignature: string | null;
     createdAt: number;
     executedTxHash: string | null;
   };
@@ -42,47 +45,76 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
   const [data, setData] = useState<ApiProposal | null>(null);
   const [tx, setTx] = useState<SafeTx | null>(null);
   const [v, setV] = useState<Verification | null>(null);
+  const [creatorOk, setCreatorOk] = useState<boolean | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  /** The proposal this page shows now. A load for an older proposal is dropped. */
+  const current = useRef(`${chainId}:${safe}:${hash}`);
+
+  // A new proposal identity clears everything verified for the previous one.
+  useEffect(() => {
+    current.current = `${chainId}:${safe}:${hash}`;
+    setData(null);
+    setTx(null);
+    setV(null);
+    setCreatorOk(null);
+    setErr(null);
+    setNote(null);
+  }, [chainId, safe, hash]);
+
+  /** Loads the stored row and verifies it against the chain, in this browser. */
+  const verifyNow = useCallback(async () => {
+    const key = `${chainId}:${safe}:${hash}`;
+    const d = await api<ApiProposal>(`/api/proposals/${hash}`);
+    if (getAddress(d.proposal.safe) !== safe || d.proposal.chainId !== chainId) throw new Error("the proposal is for another Safe or chain");
+    const t = txFromJson(d.proposal.tx);
+    const nv = await verifyProposal({
+      client: publicClient(chainId),
+      chainId,
+      safe,
+      tx: t,
+      storedSafeTxHash: hash,
+      signatures: d.signatures,
+      executor: account ?? undefined,
+    });
+    const c =
+      d.proposal.creatorSignature && d.proposal.createdBy !== "unknown"
+        ? (await recoverCreator(chainId, safe, hash, d.proposal.creatorSignature as Hex)) === d.proposal.createdBy
+        : false;
+    return { key, d, t, nv, c };
+  }, [hash, safe, chainId, account, walletChain]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(async () => {
     setErr(null);
     try {
-      const d = await api<ApiProposal>(`/api/proposals/${hash}`);
-      if (getAddress(d.proposal.safe) !== safe || d.proposal.chainId !== chainId) throw new Error("the proposal is for another Safe or chain");
-      const t = txFromJson(d.proposal.tx);
-      setData(d);
-      setTx(t);
-      setV(
-        await verifyProposal({
-          client: publicClient(chainId),
-          chainId,
-          safe,
-          tx: t,
-          storedSafeTxHash: hash,
-          signatures: d.signatures,
-          executor: account ?? undefined,
-        }),
-      );
+      const r = await verifyNow();
+      if (r.key !== current.current) return;
+      setData(r.d);
+      setTx(r.t);
+      setV(r.nv);
+      setCreatorOk(r.c);
     } catch (e) {
       setErr((e as Error).message.split("\n")[0]);
     }
-  }, [hash, safe, chainId, account, walletChain]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [verifyNow]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  /** Fresh verification right before an action, so a stale page cannot sign or execute. */
-  const fresh = async (): Promise<Verification> => {
-    const d = await api<ApiProposal>(`/api/proposals/${hash}`);
-    const t = txFromJson(d.proposal.tx);
-    if (tx && JSON.stringify(safeTxArgs(t), big) !== JSON.stringify(safeTxArgs(tx), big)) throw new Error("the stored tx changed; reload the page");
-    const nv = await verifyProposal({ client: publicClient(chainId), chainId, safe, tx: t, storedSafeTxHash: hash, signatures: d.signatures, executor: account ?? undefined });
-    setV(nv);
-    if (!nv.hashOk) throw new Error(`blocked: ${nv.hashError}`);
-    return nv;
+  /**
+   * Fresh verification right before an action. The fresh tx must equal the shown tx in every
+   * field, the nonce included. The action then uses exactly the verified tx and hash.
+   */
+  const fresh = async (): Promise<{ v: Verification; tx: SafeTx }> => {
+    const r = await verifyNow();
+    if (r.key !== current.current) throw new Error("the page changed; try again");
+    if (!tx || !sameSafeTx(r.t, tx)) throw new Error("the stored tx is not the tx on screen; reload the page");
+    setV(r.nv);
+    if (!r.nv.hashOk) throw new Error(`blocked: ${r.nv.hashError}`);
+    return { v: r.nv, tx: r.t };
   };
 
   const act = async (name: string, f: () => Promise<void>) => {
@@ -101,12 +133,12 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
 
   const sign = (kind: SignatureKind) =>
     act(kind, async () => {
-      if (!account || !tx) throw new Error("connect a wallet");
-      const nv = await fresh();
+      if (!account) throw new Error("connect a wallet");
+      const { v: nv, tx: vtx } = await fresh();
       const wc = walletClient(chainId);
       const raw =
         kind === "eip712"
-          ? await wc.signTypedData({ account, ...safeTxTypedData(chainId, safe, tx) })
+          ? await wc.signTypedData({ account, ...safeTxTypedData(chainId, safe, vtx) })
           : await wc.signMessage({ account, message: { raw: nv.hashes.safeTxHash } });
       const sig = normalizeSignature(raw, kind);
       const signer = await recoverSafeSigner(nv.hashes.safeTxHash, sig);
@@ -118,7 +150,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
   const approveOnChain = () =>
     act("approve", async () => {
       if (!account) throw new Error("connect a wallet");
-      const nv = await fresh();
+      const { v: nv } = await fresh();
       const pc = publicClient(chainId);
       const { request } = await pc.simulateContract({ account, address: safe, abi: SAFE_ABI, functionName: "approveHash", args: [nv.hashes.safeTxHash] });
       const h = await walletClient(chainId).writeContract(request);
@@ -128,8 +160,8 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
 
   const execute = () =>
     act("execute", async () => {
-      if (!account || !tx) throw new Error("connect a wallet");
-      const nv = await fresh();
+      if (!account) throw new Error("connect a wallet");
+      const { v: nv, tx: vtx } = await fresh();
       if (!nv.canExecute || !nv.signatureBytes) throw new Error(`blocked: ${nv.count} of ${nv.safe.threshold} confirmations, or the nonce is not current`);
       const pc = publicClient(chainId);
       const { request } = await pc.simulateContract({
@@ -137,7 +169,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
         address: safe,
         abi: SAFE_ABI,
         functionName: "execTransaction",
-        args: [...safeTxArgs(tx), nv.signatureBytes],
+        args: [...safeTxArgs(vtx), nv.signatureBytes],
       });
       const h = await walletClient(chainId).writeContract(request);
       setNote(`execTransaction sent: ${h}. Waiting for the receipt...`);
@@ -146,6 +178,12 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
       await api(`/api/proposals/${hash}/execution`, { method: "POST", body: JSON.stringify({ txHash: h }) });
       setNote(`Executed in ${h}.`);
     });
+
+  const copy = (name: string, text: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => setCopied(name),
+      () => setCopied(null),
+    );
 
   if (err && !data) return <div className="box-red">{err}</div>;
   if (!data || !tx) return <p className="muted">Loading...</p>;
@@ -185,6 +223,14 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
           <span className="muted">Created by</span>
           <span className="mono small">
             {data.proposal.createdBy} at {new Date(data.proposal.createdAt).toISOString()}
+            {creatorOk ? (
+              <div>
+                creator signature checked in this browser;{" "}
+                {v?.safe.owners.includes(getAddress(data.proposal.createdBy)) ? "a current owner" : <span className="error">NOT a current owner</span>}
+              </div>
+            ) : (
+              <div className="error">unverified claim: no valid creator signature. Anyone with the app password can write any name here.</div>
+            )}
           </span>
           {data.proposal.executedTxHash && (
             <>
@@ -221,6 +267,33 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
           A Ledger signing EIP-712 in blind mode shows the domain hash and the message hash. They must match the two lines above. With the
           personal_sign fallback the device shows the safeTxHash itself.
         </p>
+        <h2 style={{ marginTop: 14 }}>Verify without this app</h2>
+        <p className="small">
+          This page and its hashes come from the app server. Do not trust them alone. Compare the hash on your device with a hash from an
+          independent channel: the batch file from the proposer, or these Foundry commands run on your own machine against a public RPC.
+          Check that the arguments match the batch file before you run them.
+        </p>
+        {(() => {
+          const cmd = castCommands(chainId, safe, tx);
+          const rows: [string, string][] = [
+            ["safeTxHash", cmd.safeTxHash],
+            ["EIP-712 domain hash", cmd.domainHash],
+            ["EIP-712 message hash", cmd.messageHash],
+          ];
+          return rows.map(([name, c]) => (
+            <div key={name} className="call">
+              <div className="row">
+                <strong className="small">{name}</strong>
+                <button className="secondary" onClick={() => copy(name, c)}>
+                  {copied === name ? "Copied" : "Copy"}
+                </button>
+              </div>
+              <pre className="mono small" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+                {c}
+              </pre>
+            </div>
+          ));
+        })()}
       </section>
 
       <section>
@@ -337,8 +410,4 @@ function safeCalls(tx: SafeTx) {
   } catch {
     return [{ to: tx.to, value: tx.value, data: tx.data }];
   }
-}
-
-function big(_k: string, x: unknown) {
-  return typeof x === "bigint" ? x.toString() : x;
 }

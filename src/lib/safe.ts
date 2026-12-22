@@ -240,3 +240,19 @@ export function buildSignatureBytes(entries: SignatureEntry[]): Hex {
   for (const e of sorted) if (size(e.data) !== 65) throw new Error("each signature must be 65 bytes");
   return sorted.length === 0 ? "0x" : concatHex(sorted.map((e) => e.data));
 }
+
+/** True if every field, the nonce included, is equal. */
+export function sameSafeTx(a: SafeTx, b: SafeTx): boolean {
+  return (
+    getAddress(a.to) === getAddress(b.to) &&
+    a.value === b.value &&
+    a.data.toLowerCase() === b.data.toLowerCase() &&
+    a.operation === b.operation &&
+    a.safeTxGas === b.safeTxGas &&
+    a.baseGas === b.baseGas &&
+    a.gasPrice === b.gasPrice &&
+    getAddress(a.gasToken) === getAddress(b.gasToken) &&
+    getAddress(a.refundReceiver) === getAddress(b.refundReceiver) &&
+    a.nonce === b.nonce
+  );
+}
