@@ -68,6 +68,8 @@ app with a small server that stores proposals and signatures.
   in production without `TRUSTED_IP_HEADER` (unless `ALLOW_SHARED_LIMIT=1`).
 - Each POST (login and logout too) must have an `Origin` header equal to `APP_ORIGIN` and the
   media type `application/json`.
+- The proxy checks the session and the origin. Each API route handler checks them again, so a
+  proxy bypass does not expose the API.
 - The proposal creator is verified only if the creator signed a message with the chain, the
   Safe and the safeTxHash. Without that signature, the page shows the creator as an
   "unverified claim".
