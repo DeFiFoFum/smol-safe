@@ -1,5 +1,37 @@
 # smol-safe for Bittensor EVM
 
+## Divergence from ourzora/smol-safe
+
+This branch is a rewrite on a fork. It is not a small patch.
+
+- **Original:** a static Vite app. It uses protocol-kit, collects approvals on chain with
+  approveHash only, and supports many chains.
+- **This branch:** a Next.js app with a server, a SQLite store for proposals and signatures, and a
+  shared password. Owners sign off chain with EIP-712, and approveHash is a fallback. The hashing
+  is our own viem code (protocol-kit and ethers are removed). Only Bittensor EVM 964 and 945 are
+  supported. A branding config sets the name, the images and the colors.
+
+| Area | Status |
+|------|--------|
+| View a Safe, owners, threshold, nonce | Kept |
+| New proposal, URL query format, edit signers | Kept, rewritten |
+| Transaction hashing and MultiSend encoding | Changed: own viem code, MultiSendCallOnly only |
+| Approvals | Changed: EIP-712 off-chain signatures first, approveHash as a fallback |
+| Storage, login | New: SQLite, shared password, session cookie |
+| Transaction Builder import, hash panels, cast commands, branding | New |
+| Create Safe, the multi-chain list, protocol-kit, ethers, Vite | Removed |
+
+Security model in short:
+
+1. The server holds no keys and never signs.
+2. The browser recomputes every hash and checks it on chain before each sign and execute.
+3. Signers must compare the hash on the device with an independent source, not with this app only.
+
+Upstream changes will not merge cleanly into this branch. The last upstream merge is commit
+`ac5d1ef`.
+
+## About
+
 A small multisig app for Safe v1.4.1 on Bittensor EVM: chain 964 (mainnet) and chain 945 (testnet).
 Owners sign the same Safe transaction off chain in their own wallets. When the signatures reach the
 threshold, any connected account can execute the transaction.
