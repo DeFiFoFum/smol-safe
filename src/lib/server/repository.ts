@@ -11,7 +11,9 @@ export interface ProposalRow {
   nonce: string;
   tx: SafeTxJson;
   title: string;
+  /** The claimed creator address, or "unknown". Verified only if creatorSignature recovers to it. */
   createdBy: string;
+  creatorSignature: string | null;
   createdAt: number;
   createdBlock: string;
   executedTxHash: string | null;
@@ -29,7 +31,10 @@ export interface SignatureRow {
 export interface Repository {
   insertProposal(p: ProposalRow): Promise<"inserted" | "exists">;
   getProposal(safeTxHash: string): Promise<ProposalRow | null>;
-  listProposals(chainId: number, safe: string): Promise<ProposalRow[]>;
+  /** Newest nonce first. */
+  listProposals(chainId: number, safe: string, limit: number, offset: number): Promise<ProposalRow[]>;
+  /** Proposals of one Safe with nonce >= minNonce that are not executed. */
+  countOpenProposals(chainId: number, safe: string, minNonce: bigint): Promise<number>;
   markExecuted(safeTxHash: string, txHash: string, block: string): Promise<void>;
   insertSignature(s: SignatureRow): Promise<"inserted" | "duplicate">;
   listSignatures(safeTxHash: string): Promise<SignatureRow[]>;

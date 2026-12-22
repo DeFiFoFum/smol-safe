@@ -10,21 +10,19 @@ import { SAFE_ABI } from "../safeAbi";
 import { type Call, assertSafeTxPolicy, buildSafeTx, safeTxHashes } from "../safe";
 import { type CallJson, callFromJson, txFromJson, txToJson } from "../serialize";
 import { type SignatureKind, normalizeSignature, recoverSafeSigner } from "../signatures";
+import { recoverCreator } from "../creator";
 import { onchainTxHash, proposalState, readSafeState } from "../verify";
 import { repository, serverClient } from "./env";
+import { HttpError } from "./errors";
 import type { ProposalRow, SignatureRow } from "./repository";
 
-export class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { HttpError };
 
 const MAX_CALLS = 100;
-const MAX_DATA_BYTES = 100_000;
+const MAX_DATA_BYTES = 64_000;
+/** Open (not executed, nonce not used) proposals per Safe. */
+const MAX_OPEN_PROPOSALS = 50;
+const PAGE_MAX = 100;
 const LOG_CHUNK = 5_000n;
 const LOG_MAX_SPAN = 500_000n;
 
@@ -84,6 +82,8 @@ export async function createProposal(body: Record<string, unknown>): Promise<{ s
   const title = typeof body.title === "string" ? body.title.slice(0, 200) : "";
   const createdBy =
     typeof body.createdBy === "string" && isAddress(body.createdBy, { strict: false }) ? getAddress(body.createdBy) : "unknown";
+  const creatorSignature = typeof body.creatorSignature === "string" && isHex(body.creatorSignature) ? body.creatorSignature : null;
+  if (creatorSignature && createdBy === "unknown") throw new HttpError(400, "creatorSignature needs createdBy");
 
   const { client, state } = await requireSafe141(chainId, safe);
   let nonce = state.nonce;
@@ -98,6 +98,11 @@ export async function createProposal(body: Record<string, unknown>): Promise<{ s
   const { safeTxHash } = safeTxHashes(chainId, safe, tx);
   const onchain = await onchainTxHash(client, safe, tx, state.block);
   if (onchain !== safeTxHash) throw new HttpError(500, "local safeTxHash differs from Safe.getTransactionHash");
+  if (creatorSignature && (await recoverCreator(chainId, safe, safeTxHash, creatorSignature)) !== createdBy)
+    throw new HttpError(400, "creatorSignature does not recover to createdBy for this chain, Safe and safeTxHash");
+  const exists = (await repository().getProposal(safeTxHash)) !== null;
+  if (!exists && (await repository().countOpenProposals(chainId, safe, state.nonce)) >= MAX_OPEN_PROPOSALS)
+    throw new HttpError(429, `this Safe has ${MAX_OPEN_PROPOSALS} open proposals: execute some or let them go stale first`);
 
   const r = await repository().insertProposal({
     safeTxHash,
@@ -107,6 +112,7 @@ export async function createProposal(body: Record<string, unknown>): Promise<{ s
     tx: txToJson(tx),
     title,
     createdBy,
+    creatorSignature,
     createdAt: Date.now(),
     createdBlock: state.block.toString(),
     executedTxHash: null,
@@ -229,31 +235,35 @@ function sigView(s: SignatureRow) {
   return { signer: s.signer, signature: s.signature, kind: s.kind, createdAt: s.createdAt };
 }
 
-export async function listProposals(chainIdIn: unknown, safeIn: unknown) {
+export async function listProposals(chainIdIn: unknown, safeIn: unknown, limitIn: unknown, offsetIn: unknown) {
   const chainId = parseChain(chainIdIn);
   const safe = parseSafe(safeIn);
-  const rows = await repository().listProposals(chainId, safe);
+  const limit = Math.min(PAGE_MAX, Math.max(1, Math.floor(Number(limitIn)) || 25));
+  const offset = Math.max(0, Math.floor(Number(offsetIn)) || 0);
+  const rows = await repository().listProposals(chainId, safe, limit + 1, offset);
   const state = await readSafeState(serverClient(chainId), safe);
-  return Promise.all(
-    rows.map(async (row) => {
-      if (!row.executedTxHash && state.nonce > BigInt(row.nonce) && (await findExecution(row, state.block)))
-        row = (await repository().getProposal(row.safeTxHash))!;
-      const sigs = await repository().listSignatures(row.safeTxHash);
-      return {
-        safeTxHash: row.safeTxHash,
-        nonce: row.nonce,
-        title: row.title,
-        createdBy: row.createdBy,
-        createdAt: row.createdAt,
-        signatures: sigs.length,
-        state: proposalState({
-          nonce: BigInt(row.nonce),
-          chainNonce: state.nonce,
-          executed: !!row.executedTxHash,
-          confirmations: sigs.length,
-          threshold: state.threshold,
-        }),
-      };
-    }),
-  );
+  const items = [];
+  // One row at a time: a row can scan logs, and the RPC bound is shared with other requests.
+  for (let row of rows.slice(0, limit)) {
+    if (!row.executedTxHash && state.nonce > BigInt(row.nonce) && (await findExecution(row, state.block)))
+      row = (await repository().getProposal(row.safeTxHash))!;
+    const sigs = await repository().listSignatures(row.safeTxHash);
+    items.push({
+      safeTxHash: row.safeTxHash,
+      nonce: row.nonce,
+      title: row.title,
+      createdBy: row.createdBy,
+      creatorSigned: row.creatorSignature !== null,
+      createdAt: row.createdAt,
+      signatures: sigs.length,
+      state: proposalState({
+        nonce: BigInt(row.nonce),
+        chainNonce: state.nonce,
+        executed: !!row.executedTxHash,
+        confirmations: sigs.length,
+        threshold: state.threshold,
+      }),
+    });
+  }
+  return { items, nextOffset: rows.length > limit ? offset + limit : null };
 }

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS proposals (
   tx_refund_receiver TEXT NOT NULL,
   title TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL,
+  creator_signature TEXT,
   created_at INTEGER NOT NULL,
   created_block TEXT NOT NULL,
   executed_tx_hash TEXT,
@@ -59,6 +60,7 @@ function toProposal(r: Row): ProposalRow {
     },
     title: r.title as string,
     createdBy: r.created_by as string,
+    creatorSignature: (r.creator_signature as string | null) ?? null,
     createdAt: Number(r.created_at),
     createdBlock: r.created_block as string,
     executedTxHash: (r.executed_tx_hash as string | null) ?? null,
@@ -74,18 +76,20 @@ export class SqliteRepository implements Repository {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    const cols = (this.db.prepare("PRAGMA table_info(proposals)").all() as Row[]).map((c) => c.name);
+    if (!cols.includes("creator_signature")) this.db.exec("ALTER TABLE proposals ADD COLUMN creator_signature TEXT");
   }
 
   async insertProposal(p: ProposalRow): Promise<"inserted" | "exists"> {
     const r = this.db
       .prepare(
         `INSERT OR IGNORE INTO proposals (safe_tx_hash, chain_id, safe, nonce, tx_to, tx_value, tx_data, tx_operation,
-          tx_safe_tx_gas, tx_base_gas, tx_gas_price, tx_gas_token, tx_refund_receiver, title, created_by, created_at, created_block)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          tx_safe_tx_gas, tx_base_gas, tx_gas_price, tx_gas_token, tx_refund_receiver, title, created_by, creator_signature, created_at, created_block)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         p.safeTxHash, p.chainId, p.safe, p.nonce, p.tx.to, p.tx.value, p.tx.data, p.tx.operation,
-        p.tx.safeTxGas, p.tx.baseGas, p.tx.gasPrice, p.tx.gasToken, p.tx.refundReceiver, p.title, p.createdBy, p.createdAt, p.createdBlock,
+        p.tx.safeTxGas, p.tx.baseGas, p.tx.gasPrice, p.tx.gasToken, p.tx.refundReceiver, p.title, p.createdBy, p.creatorSignature, p.createdAt, p.createdBlock,
       );
     return Number(r.changes) === 1 ? "inserted" : "exists";
   }
@@ -95,11 +99,18 @@ export class SqliteRepository implements Repository {
     return r ? toProposal(r) : null;
   }
 
-  async listProposals(chainId: number, safe: string): Promise<ProposalRow[]> {
+  async listProposals(chainId: number, safe: string, limit: number, offset: number): Promise<ProposalRow[]> {
     const rows = this.db
-      .prepare("SELECT * FROM proposals WHERE chain_id = ? AND safe = ? ORDER BY CAST(nonce AS INTEGER) DESC, created_at DESC")
-      .all(chainId, safe) as Row[];
+      .prepare("SELECT * FROM proposals WHERE chain_id = ? AND safe = ? ORDER BY CAST(nonce AS INTEGER) DESC, created_at DESC LIMIT ? OFFSET ?")
+      .all(chainId, safe, limit, offset) as Row[];
     return rows.map(toProposal);
+  }
+
+  async countOpenProposals(chainId: number, safe: string, minNonce: bigint): Promise<number> {
+    const r = this.db
+      .prepare("SELECT COUNT(*) AS n FROM proposals WHERE chain_id = ? AND safe = ? AND executed_tx_hash IS NULL AND CAST(nonce AS INTEGER) >= ?")
+      .get(chainId, safe, Number(minNonce)) as Row;
+    return Number(r.n);
   }
 
   async markExecuted(safeTxHash: string, txHash: string, block: string): Promise<void> {
