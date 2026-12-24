@@ -4,7 +4,7 @@
  * Injected browser wallet (Rabby, MetaMask, or any EIP-1193 provider). Hardware wallets sign
  * through it. The app holds no key.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Address,
   type EIP1193Provider,
@@ -35,8 +35,12 @@ const PUBLIC_RPC: Record<number, string | undefined> = {
 interface WalletState {
   account: Address | null;
   chainId: number | null;
+  /** Counts connects, so an auto chain switch can run once again after each one. */
+  connects: number;
+  /** Signature or transaction requests sent through walletClient and not yet answered. */
+  openRequests: number;
   connect: () => Promise<void>;
-  switchChain: (chainId: number) => Promise<void>;
+  switchChain: (chainId: number) => Promise<"switched" | "cancelled">;
   walletClient: (chainId: number) => WalletClient;
   /** Reads through the wallet when it is on `chainId`, else through the chain's public RPC. */
   publicClient: (chainId: number) => PublicClient;
@@ -58,6 +62,9 @@ function provider(): EIP1193Provider {
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<Address | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
+  const [connects, setConnects] = useState(0);
+  const [openRequests, setOpenRequests] = useState(0);
+  const open = useRef(0);
 
   useEffect(() => {
     const eth = typeof window !== "undefined" ? window.ethereum : undefined;
@@ -78,6 +85,17 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const a = (await provider().request({ method: "eth_requestAccounts" })) as string[];
     setAccount(a[0] ? getAddress(a[0]) : null);
     setChainId(Number(await provider().request({ method: "eth_chainId" })));
+    setConnects((n) => n + 1);
+  }, []);
+
+  /** Wallet requests from walletClient, counted while they wait for the user. */
+  const tracked = useCallback(async (args: { method: string; params?: unknown }) => {
+    setOpenRequests(++open.current);
+    try {
+      return await provider().request(args as Parameters<EIP1193Provider["request"]>[0]);
+    } finally {
+      setOpenRequests(--open.current);
+    }
   }, []);
 
   const switchChain = useCallback(async (id: number) => {
@@ -85,19 +103,22 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     // A rejection in the wallet is a cancel: nothing to show, the chain stays as it is.
     // Called through eth: injected providers read `this` in request.
     const request: RequestFn = (args) => eth.request(args as Parameters<typeof eth.request>[0]);
-    await switchOrAddChain(request, chainConfig(id).chain);
+    const result = await switchOrAddChain(request, chainConfig(id).chain);
     setChainId(Number(await eth.request({ method: "eth_chainId" })));
+    return result;
   }, []);
 
   const value = useMemo<WalletState>(
     () => ({
       account,
       chainId,
+      connects,
+      openRequests,
       connect,
       switchChain,
       walletClient: (id) => {
         if (chainId !== id) throw new Error(`switch the wallet to chain ${id} first`);
-        return createWalletClient({ chain: chainConfig(id).chain, transport: custom(provider()) });
+        return createWalletClient({ chain: chainConfig(id).chain, transport: custom({ request: tracked }) });
       },
       publicClient: (id) => {
         const chain = chainConfig(id).chain;
@@ -106,7 +127,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         return createPublicClient({ chain, transport: http(PUBLIC_RPC[id] || chain.rpcUrls.default.http[0]) });
       },
     }),
-    [account, chainId, connect, switchChain],
+    [account, chainId, connects, openRequests, connect, switchChain, tracked],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

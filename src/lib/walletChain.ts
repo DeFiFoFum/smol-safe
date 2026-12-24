@@ -55,7 +55,15 @@ export async function switchOrAddChain(request: RequestFn, chain: Chain): Promis
   try {
     await request({
       method: "wallet_addEthereumChain",
-      params: [{ chainId, chainName: chain.name, nativeCurrency: chain.nativeCurrency, rpcUrls: [...chain.rpcUrls.default.http] }],
+      params: [
+        {
+          chainId,
+          chainName: chain.name,
+          nativeCurrency: chain.nativeCurrency,
+          rpcUrls: [...chain.rpcUrls.default.http],
+          ...(chain.blockExplorers ? { blockExplorerUrls: [chain.blockExplorers.default.url] } : {}),
+        },
+      ],
     });
     await switchTo();
   } catch (e) {

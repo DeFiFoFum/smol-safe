@@ -1,10 +1,11 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Address, type Hex, getAddress } from "viem";
 
 import { CallList } from "@/components/CallView";
+import { GasHint } from "@/components/GasHint";
 import { api } from "@/components/useSafe";
 import { useWallet } from "@/components/wallet";
 import { chainConfig, isSupportedChain } from "@/lib/chains";
@@ -43,7 +44,7 @@ export default function ProposalPage() {
 }
 
 function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; hash: Hex }) {
-  const { account, chainId: walletChain, publicClient, walletClient, switchChain } = useWallet();
+  const { account, chainId: walletChain, publicClient, walletClient } = useWallet();
   const [data, setData] = useState<ApiProposal | null>(null);
   const [tx, setTx] = useState<SafeTx | null>(null);
   const [v, setV] = useState<Verification | null>(null);
@@ -105,6 +106,14 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
   useEffect(() => {
     load();
   }, [load]);
+
+  /** execTransaction gas for the gas hint, only when the verified proposal can execute. */
+  const estimateExec = useMemo(() => {
+    if (!account || !tx || !v?.canExecute || !v.signatureBytes) return undefined;
+    const sigs = v.signatureBytes;
+    return () =>
+      publicClient(chainId).estimateContractGas({ account, address: safe, abi: SAFE_ABI, functionName: "execTransaction", args: [...safeTxArgs(tx), sigs] });
+  }, [account, tx, v, chainId, safe, walletChain]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Fresh verification right before an action. The fresh tx must equal the shown tx in every
@@ -384,12 +393,12 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
         {!account && <div className="box-amber">Connect a wallet to sign or execute.</div>}
         {account && wrongChain && (
           <div className="box-amber row">
-            The wallet is on chain {walletChain}, not {chainId}.
-            <button onClick={() => switchChain(chainId).catch((e) => setErr((e as Error).message))}>Switch to {chainId}</button>
+            The wallet is on chain {walletChain}, not {chainId}. Switch it with the button at the top of the page.
           </div>
         )}
         {account && !wrongChain && !isOwner && <div className="box-amber">The connected account is not an owner. It can execute only.</div>}
         {blocked && <div className="box-red">Blocked: the hash check failed or is not done.</div>}
+        {open && <GasHint chainId={chainId} estimateGas={estimateExec} />}
         <div className="row">
           <button disabled={signDisabled} onClick={() => sign("eip712")}>
             {busy === "eip712" ? "Signing..." : "Sign (EIP-712)"}
