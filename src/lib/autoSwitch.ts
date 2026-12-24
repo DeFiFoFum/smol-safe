@@ -5,7 +5,7 @@ export interface AutoSwitchInput {
   pageChain: number;
   /** Wallet signature or transaction requests not yet answered. */
   openRequests: number;
-  /** An auto switch already ran for this page load and connect. */
+  /** An auto switch already ran for this page load and account. */
   tried: boolean;
 }
 

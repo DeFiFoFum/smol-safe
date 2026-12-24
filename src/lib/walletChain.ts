@@ -40,10 +40,16 @@ export function classifySwitchError(e: unknown): SwitchErrorKind {
  * Switches the wallet to `chain`, adding the chain first if the wallet lacks it. After an add it
  * switches once more, because some wallets add a chain without switching to it. A user rejection
  * at any step returns "cancelled"; any other error is thrown. It never retries more than once.
+ * `mayProceed` is checked before each request; when it says no, the result is "blocked".
  */
-export async function switchOrAddChain(request: RequestFn, chain: Chain): Promise<"switched" | "cancelled"> {
+export async function switchOrAddChain(
+  request: RequestFn,
+  chain: Chain,
+  mayProceed: () => boolean = () => true,
+): Promise<"switched" | "cancelled" | "blocked"> {
   const chainId = numberToHex(chain.id);
   const switchTo = () => request({ method: "wallet_switchEthereumChain", params: [{ chainId }] });
+  if (!mayProceed()) return "blocked";
   try {
     await switchTo();
     return "switched";
@@ -52,6 +58,7 @@ export async function switchOrAddChain(request: RequestFn, chain: Chain): Promis
     if (kind === "cancel") return "cancelled";
     if (kind === "other") throw e;
   }
+  if (!mayProceed()) return "blocked";
   try {
     await request({
       method: "wallet_addEthereumChain",
@@ -65,6 +72,7 @@ export async function switchOrAddChain(request: RequestFn, chain: Chain): Promis
         },
       ],
     });
+    if (!mayProceed()) return "blocked";
     await switchTo();
   } catch (e) {
     if (classifySwitchError(e) === "cancel") return "cancelled";

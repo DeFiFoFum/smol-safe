@@ -35,12 +35,11 @@ const PUBLIC_RPC: Record<number, string | undefined> = {
 interface WalletState {
   account: Address | null;
   chainId: number | null;
-  /** Counts connects, so an auto chain switch can run once again after each one. */
-  connects: number;
   /** Signature or transaction requests sent through walletClient and not yet answered. */
   openRequests: number;
   connect: () => Promise<void>;
-  switchChain: (chainId: number) => Promise<"switched" | "cancelled">;
+  /** With `auto`, it stops ("blocked") whenever a signature or transaction request is open. */
+  switchChain: (chainId: number, opts?: { auto?: boolean }) => Promise<"switched" | "cancelled" | "blocked">;
   walletClient: (chainId: number) => WalletClient;
   /** Reads through the wallet when it is on `chainId`, else through the chain's public RPC. */
   publicClient: (chainId: number) => PublicClient;
@@ -62,7 +61,6 @@ function provider(): EIP1193Provider {
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<Address | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
-  const [connects, setConnects] = useState(0);
   const [openRequests, setOpenRequests] = useState(0);
   const open = useRef(0);
 
@@ -83,9 +81,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const connect = useCallback(async () => {
     const a = (await provider().request({ method: "eth_requestAccounts" })) as string[];
+    const c = Number(await provider().request({ method: "eth_chainId" }));
+    // Account and chain change in one render, so the auto switch sees a connect once.
     setAccount(a[0] ? getAddress(a[0]) : null);
-    setChainId(Number(await provider().request({ method: "eth_chainId" })));
-    setConnects((n) => n + 1);
+    setChainId(c);
   }, []);
 
   /** Wallet requests from walletClient, counted while they wait for the user. */
@@ -98,12 +97,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const switchChain = useCallback(async (id: number) => {
+  const switchChain = useCallback(async (id: number, opts?: { auto?: boolean }) => {
     const eth = provider();
     // A rejection in the wallet is a cancel: nothing to show, the chain stays as it is.
     // Called through eth: injected providers read `this` in request.
     const request: RequestFn = (args) => eth.request(args as Parameters<typeof eth.request>[0]);
-    const result = await switchOrAddChain(request, chainConfig(id).chain);
+    // The live counter, not the rendered one: a request can open between a render and its effect.
+    const result = await switchOrAddChain(request, chainConfig(id).chain, () => !opts?.auto || open.current === 0);
     setChainId(Number(await eth.request({ method: "eth_chainId" })));
     return result;
   }, []);
@@ -112,7 +112,6 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     () => ({
       account,
       chainId,
-      connects,
       openRequests,
       connect,
       switchChain,
@@ -127,7 +126,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         return createPublicClient({ chain, transport: http(PUBLIC_RPC[id] || chain.rpcUrls.default.http[0]) });
       },
     }),
-    [account, chainId, connects, openRequests, connect, switchChain, tracked],
+    [account, chainId, openRequests, connect, switchChain, tracked],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
