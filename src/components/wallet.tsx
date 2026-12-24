@@ -15,10 +15,10 @@ import {
   custom,
   getAddress,
   http,
-  numberToHex,
 } from "viem";
 
 import { chainConfig } from "@/lib/chains";
+import { type RequestFn, switchOrAddChain } from "@/lib/walletChain";
 
 declare global {
   interface Window {
@@ -81,24 +81,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const switchChain = useCallback(async (id: number) => {
-    const chain = chainConfig(id).chain;
-    try {
-      await provider().request({ method: "wallet_switchEthereumChain", params: [{ chainId: numberToHex(id) }] });
-    } catch (e) {
-      if ((e as { code?: number }).code !== 4902) throw e;
-      await provider().request({
-        method: "wallet_addEthereumChain",
-        params: [
-          {
-            chainId: numberToHex(id),
-            chainName: chain.name,
-            nativeCurrency: chain.nativeCurrency,
-            rpcUrls: [...chain.rpcUrls.default.http],
-          },
-        ],
-      });
-    }
-    setChainId(Number(await provider().request({ method: "eth_chainId" })));
+    const eth = provider();
+    // A rejection in the wallet is a cancel: nothing to show, the chain stays as it is.
+    // Called through eth: injected providers read `this` in request.
+    const request: RequestFn = (args) => eth.request(args as Parameters<typeof eth.request>[0]);
+    await switchOrAddChain(request, chainConfig(id).chain);
+    setChainId(Number(await eth.request({ method: "eth_chainId" })));
   }, []);
 
   const value = useMemo<WalletState>(
