@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getAddress } from "viem";
 
+import { GasHint } from "@/components/GasHint";
 import { SafeInfo } from "@/components/SafeInfo";
 import { api, useSafeState } from "@/components/useSafe";
 import { isSupportedChain } from "@/lib/chains";
@@ -50,6 +51,7 @@ function SafeView({ chainId, address }: { chainId: number; address: string }) {
   return (
     <>
       <SafeInfo chainId={chainId} safe={safe} state={state} error={error} />
+      <GasHint chainId={chainId} />
       <p className="row">
         <Link href={`/safe/${chainId}/${safe}/new`}>
           <button>New proposal</button>

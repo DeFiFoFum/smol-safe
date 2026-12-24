@@ -12,6 +12,8 @@ export interface Branding {
   favicon: string | null;
   /** Optional SVG icon for browsers that use it in place of the favicon. */
   icon: string | null;
+  /** Home screen icon for iOS, a 180x180 PNG under public/. */
+  appleIcon: string | null;
   /** Small label in the header, for example "Forge 964 mainnet". */
   envLabel: string | null;
   /** Color scheme. "auto" follows the OS light or dark setting. */
@@ -35,17 +37,22 @@ export const DEFAULT_BRANDING: Branding = {
   logo: null,
   favicon: null,
   icon: null,
+  appleIcon: null,
   envLabel: null,
   scheme: "auto",
   colors: { background: null, surface: null, accent: null, accentText: null, text: null, muted: null, border: null },
 };
 
-/** Forge light theme, from the public Forge web app theme tokens. */
+/**
+ * Forge light theme, from the public Forge web app theme tokens. The favicon set is the Forge icon
+ * with its colors swapped (dark mark on a light tile), so it reads as Forge but as another app.
+ */
 export const FORGE_BRANDING: Branding = {
   appName: "Forge Safe",
   logo: "/branding/forge/logo.svg",
   favicon: "/branding/forge/favicon.ico",
-  icon: "/branding/forge/forge-icon.svg",
+  icon: "/branding/forge/favicon.svg",
+  appleIcon: "/branding/forge/apple-touch-icon.png",
   envLabel: null,
   scheme: "light",
   colors: {
@@ -94,6 +101,7 @@ export function resolveBranding(env: Record<string, string | undefined> = proces
     logo: asset(env.BRANDING_LOGO, base.logo),
     favicon: asset(env.BRANDING_FAVICON, base.favicon),
     icon: asset(env.BRANDING_ICON, base.icon),
+    appleIcon: asset(env.BRANDING_APPLE_ICON, base.appleIcon),
     envLabel: text(env.BRANDING_ENV_LABEL, base.envLabel, 40),
     scheme,
     colors: {

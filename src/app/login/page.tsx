@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 
+import { safeNextPath } from "@/lib/next";
+
 export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -15,9 +17,10 @@ export default function LoginPage() {
           const r = await fetch("/api/login", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ password }),
+            body: JSON.stringify({ password, next: new URLSearchParams(window.location.search).get("next") ?? undefined }),
           });
-          if (r.ok) window.location.href = "/";
+          // The server validates next; the client checks it again before it navigates.
+          if (r.ok) window.location.href = safeNextPath((await r.json().catch(() => ({}))).next);
           else setErr((await r.json().catch(() => ({}))).error ?? "login failed");
         }}
       >

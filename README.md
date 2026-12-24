@@ -60,6 +60,10 @@ app with a small server that stores proposals and signatures.
   prevents a second execution of the same calls at a later nonce.
 - A delegatecall (operation 1) is allowed only to MultiSendCallOnly. The gas refund fields
   (safeTxGas, baseGas, gasPrice, gasToken, refundReceiver) must be zero.
+- After login, the app returns to the page that sent the user to login (the `next` query
+  parameter). It accepts only a same-origin path: one leading `/`, no `//`, no backslash, no
+  control character, also after percent decoding, and not `/login` or `/api/`. Anything else
+  goes to `/`.
 - One shared password protects all pages and API routes. The session is an HMAC-signed,
   httpOnly cookie. Login attempts are limited to 5 for each client in 15 minutes. One client
   at its limit does not block other clients. A limit is never removed before it expires: when
@@ -141,7 +145,11 @@ You can create a proposal in three ways:
 ## How an owner signs
 
 1. Open the proposal page. Check the target Safe, the chain, the nonce and each decoded call.
-   The raw data of each call is always shown.
+   The raw data of each call is always shown. A 1e18 mantissa (collateral factor, liquidation
+   threshold, reserve factor, fees) shows as a decimal, for example 0.25. A cap or a transfer
+   amount shows in token units, scaled by the decimals the browser reads on chain (for a cap,
+   the market's `underlying()`). If a read fails, the value stays raw and says so. Each raw value
+   shows on hover or with **Show raw values**.
 2. Compare the full safeTxHash with the hash in your batch file.
 3. Click **Sign (EIP-712)**. The wallet sends `eth_signTypedData_v4`.
    - On a Ledger with blind signing, the device shows a domain hash and a message hash. They must
@@ -184,6 +192,14 @@ For a plain-HTTP run on a host other than localhost, set `COOKIE_SECURE=false`.
 ```sh
 pnpm test        # unit tests, including the golden safeTxHash vector
 pnpm typecheck
+```
+
+The app end-to-end test needs no chain. It starts the built app on port 3100 (`E2E_APP_PORT`)
+and checks the login redirect (`next`) and the `SAFES` links on the home page:
+
+```sh
+pnpm build
+pnpm e2e:app
 ```
 
 The fork end-to-end test needs an Anvil fork of chain 964 with the Bittensor precompiles etched
@@ -241,12 +257,14 @@ docker run -p 3000:3000 -v smol-safe-data:/data \
 | `DB_PATH` | no | SQLite file. Default in Docker: `/data/smol-safe.sqlite`. |
 | `COOKIE_SECURE` | no | Default `true`. Serve the app over HTTPS. |
 | `RPC_URL_964`, `RPC_URL_945` | no | Server RPC. Default: the public keyless Bittensor RPC. A keyed URL here stays on the server. |
+| `SAFES` | no | Known Safes for the home page: comma-separated `chainId:address:label`, for example `964:0x<address>:SECURE,945:0x<address>:TEST`. The chain must be 964 or 945; a mixed-case address must have a valid checksum; the label has 1 to 64 characters, with no `:` or `,`. A bad entry is skipped with a warning in the server log; at most 50 entries. The server reads it on each request. |
 | `NEXT_PUBLIC_RPC_URL_964`, `NEXT_PUBLIC_RPC_URL_945` | no | Browser RPC when no wallet is on the chain. This value is public: never put a key here. Set it at build time. |
 
 ### Branding
 
 The branding config is `src/branding.config.ts`. It has two presets: `default` (the plain look)
-and `forge` (Forge name, logo, favicon and colors). The images are in `public/branding/`.
+and `forge` (Forge name, logo, colors, and a favicon set that is the Forge icon with its colors
+swapped, so it reads as Forge but as another app). The images are in `public/branding/`.
 
 The server reads the branding env vars on each request. To change them, restart the app. You do
 not need to rebuild. The Docker image sets `BRANDING=forge`.
@@ -256,7 +274,7 @@ not need to rebuild. The Docker image sets `BRANDING=forge`.
 | `BRANDING` | Preset: `default` or `forge`. |
 | `BRANDING_APP_NAME` | App name in the header and the page title. |
 | `BRANDING_ENV_LABEL` | Small label in the header, for example `Forge 964 mainnet`. |
-| `BRANDING_LOGO`, `BRANDING_FAVICON`, `BRANDING_ICON` | Paths under `/branding/` (the folder `public/branding/`) that end in `.svg`, `.png`, `.ico` or `.webp`, for example `/branding/forge/logo.svg`. No `//`, scheme or query. |
+| `BRANDING_LOGO`, `BRANDING_FAVICON`, `BRANDING_ICON`, `BRANDING_APPLE_ICON` (180x180 PNG for the iOS home screen) | Paths under `/branding/` (the folder `public/branding/`) that end in `.svg`, `.png`, `.ico` or `.webp`, for example `/branding/forge/logo.svg`. No `//`, scheme or query. |
 | `BRANDING_SCHEME` | `auto`, `light` or `dark`. |
 | `BRANDING_BACKGROUND`, `BRANDING_SURFACE`, `BRANDING_ACCENT`, `BRANDING_ACCENT_TEXT`, `BRANDING_TEXT`, `BRANDING_MUTED`, `BRANDING_BORDER` | CSS colors: `#rrggbb` or `rgb(...)`. |
 
