@@ -16,7 +16,12 @@ export async function generateMetadata(): Promise<Metadata> {
     ...(b.favicon ? [{ url: b.favicon }] : []),
     ...(b.icon ? [{ url: b.icon, type: "image/svg+xml" }] : []),
   ];
-  return { title: b.appName, robots: { index: false, follow: false }, ...(icons.length ? { icons: { icon: icons } } : {}) };
+  const apple = b.appleIcon ? { apple: [{ url: b.appleIcon, sizes: "180x180", type: "image/png" }] } : {};
+  return {
+    title: b.appName,
+    robots: { index: false, follow: false },
+    ...(icons.length || b.appleIcon ? { icons: { ...(icons.length ? { icon: icons } : {}), ...apple } } : {}),
+  };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

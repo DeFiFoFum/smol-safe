@@ -259,7 +259,8 @@ docker run -p 3000:3000 -v smol-safe-data:/data \
 ### Branding
 
 The branding config is `src/branding.config.ts`. It has two presets: `default` (the plain look)
-and `forge` (Forge name, logo, favicon and colors). The images are in `public/branding/`.
+and `forge` (Forge name, logo, colors, and a favicon set that is the Forge icon with its colors
+swapped, so it reads as Forge but as another app). The images are in `public/branding/`.
 
 The server reads the branding env vars on each request. To change them, restart the app. You do
 not need to rebuild. The Docker image sets `BRANDING=forge`.
@@ -269,7 +270,7 @@ not need to rebuild. The Docker image sets `BRANDING=forge`.
 | `BRANDING` | Preset: `default` or `forge`. |
 | `BRANDING_APP_NAME` | App name in the header and the page title. |
 | `BRANDING_ENV_LABEL` | Small label in the header, for example `Forge 964 mainnet`. |
-| `BRANDING_LOGO`, `BRANDING_FAVICON`, `BRANDING_ICON` | Paths under `/branding/` (the folder `public/branding/`) that end in `.svg`, `.png`, `.ico` or `.webp`, for example `/branding/forge/logo.svg`. No `//`, scheme or query. |
+| `BRANDING_LOGO`, `BRANDING_FAVICON`, `BRANDING_ICON`, `BRANDING_APPLE_ICON` (180x180 PNG for the iOS home screen) | Paths under `/branding/` (the folder `public/branding/`) that end in `.svg`, `.png`, `.ico` or `.webp`, for example `/branding/forge/logo.svg`. No `//`, scheme or query. |
 | `BRANDING_SCHEME` | `auto`, `light` or `dark`. |
 | `BRANDING_BACKGROUND`, `BRANDING_SURFACE`, `BRANDING_ACCENT`, `BRANDING_ACCENT_TEXT`, `BRANDING_TEXT`, `BRANDING_MUTED`, `BRANDING_BORDER` | CSS colors: `#rrggbb` or `rgb(...)`. |
 
