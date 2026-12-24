@@ -14,6 +14,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const PORT = Number(process.env.E2E_APP_PORT ?? 3100);
 const APP = `http://127.0.0.1:${PORT}`;
 const DEEP = "/safe/964/0x0000000000000000000000000000000000000001?tab=queue";
+// Public anvil test accounts, used here only as well-formed addresses.
+const PRESETS = [
+  { chainId: 964, address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", label: "E2E_SECURE" },
+  { chainId: 945, address: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", label: "E2E_TESTNET" },
+];
+const SAFES = [...PRESETS.map((s) => `${s.chainId}:${s.address}:${s.label}`), "964:0x1234:BROKEN"].join(",");
 const password = `pw-${Math.random().toString(36).slice(2)}-${Date.now()}`;
 
 let server: ChildProcess | null = null;
@@ -31,6 +37,7 @@ beforeAll(async () => {
       COOKIE_SECURE: "false",
       APP_ORIGIN: APP,
       TRUSTED_IP_HEADER: "x-real-ip",
+      SAFES,
     },
     stdio: "ignore",
   });
@@ -106,5 +113,21 @@ describe("login keeps the destination", () => {
     expect(loc.origin).toBe(APP);
     expect(loc.pathname).toBe("/login");
     expect(loc.searchParams.get("next")).toBeNull();
+  });
+});
+
+describe("known Safes from SAFES", () => {
+  it("home lists each valid Safe as a labelled link that opens its page", async () => {
+    const { cookie } = await login();
+    const html = await (await fetch(`${APP}/`, { headers: { cookie } })).text();
+    for (const s of PRESETS) {
+      const href = `/safe/${s.chainId}/${s.address}`;
+      expect(html).toContain(`href="${href}"`);
+      expect(html).toContain(s.label);
+      const page = await fetch(`${APP}${href}`, { headers: { cookie }, redirect: "manual" });
+      expect(page.status).toBe(200);
+    }
+    // The bad entry is skipped; the page still renders.
+    expect(html).not.toContain("BROKEN");
   });
 });
