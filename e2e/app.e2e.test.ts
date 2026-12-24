@@ -1,14 +1,17 @@
 /**
- * End-to-end test of the login flow and the home page against the built app (`pnpm build`
- * first). It needs no chain: no route it calls reads the RPC.
+ * End-to-end test of the login flow, the home page and the wallet chain switch against the built
+ * app (`pnpm build` first). It needs no chain: no route it calls reads the RPC, and the browser
+ * tests use a mocked EIP-1193 wallet. The browser tests need Chrome (CHROME_PATH, or the default
+ * install path) and are skipped without it.
  *
  *   pnpm e2e:app
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { type Browser, type Page, chromium } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const PORT = Number(process.env.E2E_APP_PORT ?? 3100);
@@ -131,5 +134,99 @@ describe("known Safes from SAFES", () => {
     }
     // The bad entry is skipped; the page still renders.
     expect(html).not.toContain("BROKEN");
+  });
+});
+
+const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome"].find(
+  (p): p is string => !!p && existsSync(p),
+);
+
+/**
+ * A mocked injected wallet: connected, on chain 0x1, with no 0x3c4 until added. Its switch error
+ * for an unknown chain is the message-only one (no 4902) that some wallets send. Every request is
+ * logged in window.__calls.
+ */
+function mockWallet(opts: { rejectSwitch: boolean }) {
+  const w = window as unknown as Record<string, unknown>;
+  const listeners: Record<string, ((v: unknown) => void)[]> = {};
+  const calls: string[] = [];
+  let chainId = "0x1";
+  const known = new Set(["0x1"]);
+  w.__calls = calls;
+  w.__chain = () => chainId;
+  w.ethereum = {
+    on: (ev: string, f: (v: unknown) => void) => (listeners[ev] ??= []).push(f),
+    removeListener: (ev: string, f: (v: unknown) => void) => (listeners[ev] = (listeners[ev] ?? []).filter((g) => g !== f)),
+    request: async ({ method, params }: { method: string; params?: { chainId: string }[] }) => {
+      calls.push(method);
+      switch (method) {
+        case "eth_accounts":
+        case "eth_requestAccounts":
+          return ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"];
+        case "eth_chainId":
+          return chainId;
+        case "wallet_switchEthereumChain": {
+          if (opts.rejectSwitch) throw Object.assign(new Error("User rejected the request."), { code: 4001 });
+          const target = params![0].chainId;
+          if (!known.has(target)) throw new Error(`Unrecognized chain ID ${target}. Try adding the chain using wallet_addEthereumChain first`);
+          chainId = target;
+          for (const f of listeners.chainChanged ?? []) f(chainId);
+          return null;
+        }
+        case "wallet_addEthereumChain":
+          known.add(params![0].chainId);
+          return null;
+        case "eth_getBalance":
+          return "0x14d1120d7b160000"; // 1.5 TAO
+        case "eth_gasPrice":
+          return "0x2540be400"; // 10 gwei
+        case "eth_blockNumber":
+          return "0x1";
+        default:
+          throw Object.assign(new Error(`mock wallet: ${method} not supported`), { code: -32601 });
+      }
+    },
+  };
+}
+
+describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wallet)", () => {
+  let browser: Browser;
+  const SAFE_PAGE = `/safe/964/${PRESETS[0].address}`;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ executablePath: CHROME, headless: true });
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  async function openSafePage(rejectSwitch: boolean): Promise<Page> {
+    const ctx = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": `10.2.0.${++n}` } });
+    await ctx.addInitScript(mockWallet, { rejectSwitch });
+    const page = await ctx.newPage();
+    await page.goto(`${APP}${SAFE_PAGE}`);
+    await page.fill('input[type="password"]', password);
+    await Promise.all([page.waitForURL(`${APP}${SAFE_PAGE}`), page.click('button[type="submit"]')]);
+    return page;
+  }
+
+  it("a wallet on the wrong chain is switched with no click: switch fails, add, switch again, ends on 0x3c4", async () => {
+    const page = await openSafePage(false);
+    await page.waitForFunction(() => (window as unknown as { __chain: () => string }).__chain() === "0x3c4", null, { timeout: 15_000 });
+    const calls = (await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).filter((m) => m.startsWith("wallet_"));
+    expect(calls).toEqual(["wallet_switchEthereumChain", "wallet_addEthereumChain", "wallet_switchEthereumChain"]);
+    await expect(page.getByRole("button", { name: /Switch to Bittensor EVM/ }).count()).resolves.toBe(0);
+    await page.getByText("The executing wallet pays the gas in TAO").waitFor({ timeout: 15_000 });
+    await page.getByText("1.5 TAO").first().waitFor();
+    await page.context().close();
+  });
+
+  it("a rejected switch leaves a Switch to Bittensor EVM button and does not retry", async () => {
+    const page = await openSafePage(true);
+    await page.getByRole("button", { name: /Switch to Bittensor EVM/ }).waitFor({ timeout: 15_000 });
+    await page.waitForTimeout(1_500);
+    const calls = (await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).filter((m) => m.startsWith("wallet_"));
+    expect(calls).toEqual(["wallet_switchEthereumChain"]);
+    await page.context().close();
   });
 });
