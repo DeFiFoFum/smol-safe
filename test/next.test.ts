@@ -9,6 +9,8 @@ describe("safeNextPath", () => {
     "/safe/964/0x0000000000000000000000000000000000000001/new?targets=0x01|0x02&values=0|0",
     "/safe/945/0x0000000000000000000000000000000000000001/tx/0xabc#sig",
     "/path%20with%20space",
+    "/safe?x=100%25",
+    "/safe?q=%2525done",
   ])("keeps the same-origin path %s", (p) => {
     expect(safeNextPath(p)).toBe(p);
   });
@@ -48,6 +50,11 @@ describe("safeNextPath", () => {
     ["too long", `/${"a".repeat(4096)}`],
     ["login loop", "/login?next=/safe"],
     ["api route", "/api/logout"],
+    ["encoded login", "/%6cogin"],
+    ["encoded api", "/%61pi/logout"],
+    ["api with encoded slash", "/api%2Flogout"],
+    ["double-encoded slash after a literal percent", "/%252F%252Fevil.example%25"],
+    ["double-encoded backslash after a literal percent", "/a%25/%255Cevil.example"],
   ])("falls back to / for %s", (_name, p) => {
     expect(safeNextPath(p)).toBe("/");
   });

@@ -103,6 +103,8 @@ describe("login keeps the destination", () => {
     "/%5Cevil.example",
     "/safe\r\nLocation: http://evil.example",
     "/login",
+    "/%6cogin",
+    "/api%2Flogout",
   ])("a hostile next %j lands on /", async (next) => {
     expect((await login(next)).json.next).toBe("/");
   });
