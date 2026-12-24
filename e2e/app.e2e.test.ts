@@ -13,6 +13,8 @@ import { join } from "node:path";
 
 import { type Browser, type Page, chromium } from "playwright-core";
 import { encodeFunctionData, parseAbi } from "viem";
+
+import { bittensor } from "../src/lib/chains";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const PORT = Number(process.env.E2E_APP_PORT ?? 3100);
@@ -298,10 +300,29 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
     await browser?.close();
   });
 
-  async function openSafePage(rejectSwitch: boolean, extra: Omit<MockOpts, "rejectSwitch"> = {}, path = SAFE_PAGE): Promise<Page> {
+  async function openSafePage(
+    rejectSwitch: boolean,
+    extra: Omit<MockOpts, "rejectSwitch"> = {},
+    path = SAFE_PAGE,
+    publicRpc?: Record<string, string>,
+  ): Promise<Page> {
     const ctx = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": `10.2.0.${++n}` } });
-    // Hermetic: the page may reach only the app; any public RPC or 4byte request fails.
-    await ctx.route((url) => !url.href.startsWith(APP), (route) => route.abort());
+    // Hermetic: the page may reach only the app; any other request fails, except the chain's
+    // public RPC when the test answers it (eth_chainId and the eth_call answers in publicRpc).
+    await ctx.route(
+      (url) => !url.href.startsWith(APP),
+      async (route) => {
+        const req = route.request();
+        if (!publicRpc || !req.url().startsWith(bittensor.rpcUrls.default.http[0])) return route.abort();
+        const one = (m: { id: number; method: string; params?: [{ to: string; data: string }] }) => {
+          if (m.method === "eth_chainId") return { jsonrpc: "2.0", id: m.id, result: "0x3c4" };
+          const hit = m.method === "eth_call" ? publicRpc[`${m.params![0].to.toLowerCase()}:${m.params![0].data.slice(0, 10)}`] : undefined;
+          return hit ? { jsonrpc: "2.0", id: m.id, result: hit } : { jsonrpc: "2.0", id: m.id, error: { code: 3, message: "execution reverted" } };
+        };
+        const body = req.postDataJSON();
+        await route.fulfill({ contentType: "application/json", body: JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)) });
+      },
+    );
     await ctx.addInitScript(mockWallet, { rejectSwitch, ...extra });
     const page = await ctx.newPage();
     await page.goto(`${APP}${path}`);
@@ -364,13 +385,16 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
 
   it("decoded calls read as people write them: CF 0.25, LT 0.35, caps in underlying units, raw on toggle", async () => {
     const word = (hex: string) => `0x${hex.replace(/^0x/, "").padStart(64, "0")}`;
-    const ethCalls = {
+    const chainAnswers = {
       [`${VSN4}:${UNDERLYING}`]: word(ADAPTER),
       [`${ADAPTER}:${DECIMALS}`]: word((24).toString(16)),
       [`${VWSTTAO}:${UNDERLYING}`]: word(WSTTAO),
       [`${WSTTAO}:${DECIMALS}`]: word((18).toString(16)),
     };
-    const page = await openSafePage(false, { startChain: "0x3c4", ethCalls }, smokeOpenPath());
+    // The wallet answers with wrong decimals (as a wallet on another chain would): decoded
+    // amounts must come from the chain's own RPC, never from the wallet.
+    const walletAnswers = { ...chainAnswers, [`${ADAPTER}:${DECIMALS}`]: word((6).toString(16)), [`${WSTTAO}:${DECIMALS}`]: word((6).toString(16)) };
+    const page = await openSafePage(false, { startChain: "0x3c4", ethCalls: walletAnswers }, smokeOpenPath(), chainAnswers);
     const calls = page.locator("[data-call-view]");
     await calls.nth(2).waitFor({ timeout: 15_000 });
     await expect(calls.count()).resolves.toBe(3);
