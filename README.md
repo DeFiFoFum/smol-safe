@@ -60,6 +60,10 @@ app with a small server that stores proposals and signatures.
   prevents a second execution of the same calls at a later nonce.
 - A delegatecall (operation 1) is allowed only to MultiSendCallOnly. The gas refund fields
   (safeTxGas, baseGas, gasPrice, gasToken, refundReceiver) must be zero.
+- After login, the app returns to the page that sent the user to login (the `next` query
+  parameter). It accepts only a same-origin path: one leading `/`, no `//`, no backslash, no
+  control character, also after percent decoding, and not `/login` or `/api/`. Anything else
+  goes to `/`.
 - One shared password protects all pages and API routes. The session is an HMAC-signed,
   httpOnly cookie. Login attempts are limited to 5 for each client in 15 minutes. One client
   at its limit does not block other clients. A limit is never removed before it expires: when

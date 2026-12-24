@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { loginPath } from "./lib/next";
 import { SESSION_COOKIE, verifySessionToken } from "./lib/server/session";
 
 /** The largest request body any route accepts. Routes set smaller limits of their own. */
@@ -17,7 +18,8 @@ function appOrigin(): string | null {
 
 /**
  * Every mutation (login and logout too) must come from APP_ORIGIN and declare a body size
- * within the limit. Every page and API route needs a valid session, except login.
+ * within the limit. Every page and API route needs a valid session, except login. A page
+ * request without one goes to login, with its path in `next` when that path is safe.
  */
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -32,10 +34,9 @@ export async function proxy(req: NextRequest) {
   if (pathname === "/login" || pathname === "/api/login") return NextResponse.next();
   if (await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
   if (pathname.startsWith("/api/")) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const url = req.nextUrl.clone();
-  url.pathname = "/login";
-  url.search = "";
-  return NextResponse.redirect(url);
+  // Only a page GET is a destination to return to; next is validated again at login.
+  const target = req.method === "GET" ? loginPath(pathname + req.nextUrl.search) : "/login";
+  return NextResponse.redirect(new URL(target, req.nextUrl.origin));
 }
 
 export const config = {
