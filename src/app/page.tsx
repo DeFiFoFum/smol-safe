@@ -1,42 +1,33 @@
-"use client";
+import Link from "next/link";
+import { connection } from "next/server";
 
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { isAddress } from "viem";
+import { OpenSafeForm } from "@/components/OpenSafeForm";
+import { chainConfig } from "@/lib/chains";
+import { knownSafes } from "@/lib/server/presets";
 
-import { CHAINS } from "@/lib/chains";
-
-export default function Home() {
-  const router = useRouter();
-  const [chainId, setChainId] = useState(964);
-  const [address, setAddress] = useState("");
-  const valid = isAddress(address, { strict: false });
+// SAFES comes from env at request time, so a restart changes the list without a rebuild.
+export default async function Home() {
+  await connection();
+  const safes = knownSafes();
   return (
-    <section style={{ maxWidth: 560 }}>
-      <h2>Open a Safe</h2>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (valid) router.push(`/safe/${chainId}/${address}`);
-        }}
-      >
-        <p>
-          <select value={chainId} onChange={(e) => setChainId(Number(e.target.value))}>
-            {Object.values(CHAINS).map((c) => (
-              <option key={c.chain.id} value={c.chain.id}>
-                {c.chain.name} ({c.chain.id})
-              </option>
+    <>
+      {safes.length > 0 && (
+        <section style={{ maxWidth: 560 }}>
+          <h2>Known Safes</h2>
+          <ul>
+            {safes.map((s) => (
+              <li key={`${s.chainId}:${s.address}`}>
+                <Link href={`/safe/${s.chainId}/${s.address}`}>{s.label}</Link>{" "}
+                <span className="muted">
+                  {chainConfig(s.chainId).chain.name} ({s.chainId})
+                </span>
+                <div className="mono muted">{s.address}</div>
+              </li>
             ))}
-          </select>
-        </p>
-        <p>
-          <input value={address} onChange={(e) => setAddress(e.target.value.trim())} placeholder="Safe address 0x..." className="mono" />
-        </p>
-        {address && !valid && <p className="error">Invalid address</p>}
-        <button type="submit" disabled={!valid}>
-          Open Safe
-        </button>
-      </form>
-    </section>
+          </ul>
+        </section>
+      )}
+      <OpenSafeForm />
+    </>
   );
 }

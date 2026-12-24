@@ -190,6 +190,14 @@ pnpm test        # unit tests, including the golden safeTxHash vector
 pnpm typecheck
 ```
 
+The app end-to-end test needs no chain. It starts the built app on port 3100 (`E2E_APP_PORT`)
+and checks the login redirect (`next`) and the `SAFES` links on the home page:
+
+```sh
+pnpm build
+pnpm e2e:app
+```
+
 The fork end-to-end test needs an Anvil fork of chain 964 with the Bittensor precompiles etched
 (the test batch reads an oracle price). Start the fork, etch the precompiles, then run:
 
@@ -245,6 +253,7 @@ docker run -p 3000:3000 -v smol-safe-data:/data \
 | `DB_PATH` | no | SQLite file. Default in Docker: `/data/smol-safe.sqlite`. |
 | `COOKIE_SECURE` | no | Default `true`. Serve the app over HTTPS. |
 | `RPC_URL_964`, `RPC_URL_945` | no | Server RPC. Default: the public keyless Bittensor RPC. A keyed URL here stays on the server. |
+| `SAFES` | no | Known Safes for the home page: comma-separated `chainId:address:label`, for example `964:0x<address>:SECURE,945:0x<address>:TEST`. The chain must be 964 or 945; a mixed-case address must have a valid checksum; the label has 1 to 64 characters, with no `:` or `,`. A bad entry is skipped with a warning in the server log; at most 50 entries. The server reads it on each request. |
 | `NEXT_PUBLIC_RPC_URL_964`, `NEXT_PUBLIC_RPC_URL_945` | no | Browser RPC when no wallet is on the chain. This value is public: never put a key here. Set it at build time. |
 
 ### Branding
