@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { maxUint256 } from "viem";
 
-import { classifyArgs, createDecimalsReader, formatAmount, formatMantissa, humanizeArgs } from "../src/lib/humanize";
+import { classifyArgs, clientDecimalsSource, createDecimalsReader, formatAmount, formatMantissa, humanizeArgs } from "../src/lib/humanize";
 
 const MARKET_A = "0x00000000000000000000000000000000000000a1";
 const MARKET_B = "0x00000000000000000000000000000000000000b1";
@@ -124,6 +124,24 @@ describe("humanizeArgs", () => {
     await reader.tokenDecimals(TOKEN);
     await reader.tokenDecimals(TOKEN);
     expect(log.filter((l) => l === `decimals ${TOKEN}`)).toHaveLength(2);
+  });
+
+  it("a client on another chain fails the read instead of giving that chain's decimals", async () => {
+    let chain = 945;
+    const fake = {
+      getChainId: async () => chain,
+      readContract: async () => 6,
+    } as unknown as Parameters<typeof clientDecimalsSource>[0];
+    expect(await createDecimalsReader(clientDecimalsSource(fake, 964)).tokenDecimals(TOKEN)).toBeNull();
+    chain = 964;
+    expect(await createDecimalsReader(clientDecimalsSource(fake, 964)).tokenDecimals(TOKEN)).toBe(6);
+    // The chain changes during the read: fail, and do not cache.
+    let calls = 0;
+    const moving = {
+      getChainId: async () => (calls++ === 0 ? 964 : 945),
+      readContract: async () => 6,
+    } as unknown as Parameters<typeof clientDecimalsSource>[0];
+    expect(await createDecimalsReader(clientDecimalsSource(moving, 964)).tokenDecimals(TOKEN)).toBeNull();
   });
 
   it("decimals out of range are treated as a failed read", async () => {

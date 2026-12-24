@@ -204,6 +204,10 @@ interface MockOpts {
   startChain?: string;
   /** eth_call answers keyed by "<to lower case>:<selector>". */
   ethCalls?: Record<string, string>;
+  /** Delay the first eth_accounts and eth_chainId answers; they answer with the value at request time. */
+  snapshotDelayMs?: number;
+  /** Events fired 200 ms after the app subscribes, while the slow snapshots are pending. */
+  eventsAtStart?: { account?: string; chainId?: string };
 }
 
 function mockWallet(opts: MockOpts) {
@@ -216,7 +220,16 @@ function mockWallet(opts: MockOpts) {
   w.__calls = calls;
   w.__chain = () => chainId;
   w.ethereum = {
-    on: (ev: string, f: (v: unknown) => void) => (listeners[ev] ??= []).push(f),
+    on: (ev: string, f: (v: unknown) => void) => {
+      (listeners[ev] ??= []).push(f);
+      const e = opts.eventsAtStart;
+      if (ev === "accountsChanged" && e?.account) setTimeout(() => f([e.account]), 200);
+      if (ev === "chainChanged" && e?.chainId)
+        setTimeout(() => {
+          chainId = e.chainId!;
+          f(chainId);
+        }, 200);
+    },
     removeListener: (ev: string, f: (v: unknown) => void) => (listeners[ev] = (listeners[ev] ?? []).filter((g) => g !== f)),
     request: async ({ method, params }: { method: string; params?: { chainId: string }[] }) => {
       calls.push(method);
@@ -224,9 +237,17 @@ function mockWallet(opts: MockOpts) {
         case "eth_requestAccounts":
           connected = true;
           return ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"];
-        case "eth_accounts":
-          return connected ? ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"] : [];
+        case "eth_accounts": {
+          const snap = connected ? ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"] : [];
+          if (opts.snapshotDelayMs && calls.filter((m) => m === method).length === 1) await new Promise((r) => setTimeout(r, opts.snapshotDelayMs));
+          return snap;
+        }
         case "eth_chainId":
+          if (opts.snapshotDelayMs && calls.filter((m) => m === method).length === 1) {
+            const snap = chainId;
+            await new Promise((r) => setTimeout(r, opts.snapshotDelayMs));
+            return snap;
+          }
           // A slow chain answer after connect, as some wallets give.
           if (connected && opts.chainDelayMs) {
             // The user picks another account while the first chain answer is pending (once).
@@ -316,6 +337,18 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
     await page.getByRole("button", { name: /Switch to Bittensor EVM/ }).waitFor({ timeout: 15_000 });
     await page.waitForTimeout(1_500);
     await expect(page.locator("header").innerText()).resolves.toContain(other);
+    await page.context().close();
+  });
+
+  it("events that arrive before slow startup snapshots win over them", async () => {
+    const other = PRESETS[1].address;
+    const page = await openSafePage(false, { snapshotDelayMs: 1_500, eventsAtStart: { account: other, chainId: "0x3c4" } });
+    await page.waitForTimeout(3_000);
+    const header = await page.locator("header").innerText();
+    expect(header).toContain(other);
+    expect(header).toContain("on chain 964");
+    const calls = (await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).filter((m) => m.startsWith("wallet_"));
+    expect(calls).toEqual([]);
     await page.context().close();
   });
 
