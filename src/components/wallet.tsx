@@ -65,17 +65,32 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const open = useRef(0);
   /** Bumped by each accountsChanged event, so a slower connect result cannot overwrite it. */
   const accountEvents = useRef(0);
+  /** Bumped by each chainChanged event, so a slower startup snapshot cannot overwrite it. */
+  const chainEvents = useRef(0);
 
   useEffect(() => {
     const eth = typeof window !== "undefined" ? window.ethereum : undefined;
     if (!eth) return;
+    const setAccounts = (a: string[]) => setAccount(a[0] ? getAddress(a[0]) : null);
     const onAccounts = (a: string[]) => {
       accountEvents.current++;
-      setAccount(a[0] ? getAddress(a[0]) : null);
+      setAccounts(a);
     };
-    const onChain = (c: string) => setChainId(Number(c));
-    eth.request({ method: "eth_accounts" }).then((a) => onAccounts(a as string[])).catch(() => {});
-    eth.request({ method: "eth_chainId" }).then((c) => onChain(c as string)).catch(() => {});
+    const onChain = (c: string) => {
+      chainEvents.current++;
+      setChainId(Number(c));
+    };
+    // Startup snapshots apply only if no event came while they were pending: the event is newer.
+    const acc0 = accountEvents.current;
+    const chain0 = chainEvents.current;
+    eth
+      .request({ method: "eth_accounts" })
+      .then((a) => accountEvents.current === acc0 && setAccounts(a as string[]))
+      .catch(() => {});
+    eth
+      .request({ method: "eth_chainId" })
+      .then((c) => chainEvents.current === chain0 && setChainId(Number(c)))
+      .catch(() => {});
     eth.on?.("accountsChanged", onAccounts);
     eth.on?.("chainChanged", onChain);
     return () => {
@@ -87,11 +102,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const connect = useCallback(async () => {
     const a = (await provider().request({ method: "eth_requestAccounts" })) as string[];
     const seen = accountEvents.current;
+    const seenChain = chainEvents.current;
     const c = Number(await provider().request({ method: "eth_chainId" }));
-    // Account and chain change in one render, so the auto switch sees a connect once. An
-    // accountsChanged event that came while eth_chainId was pending is newer: keep it.
+    // Account and chain change in one render, so the auto switch sees a connect once. An event
+    // that came while eth_chainId was pending is newer: keep it.
     if (accountEvents.current === seen) setAccount(a[0] ? getAddress(a[0]) : null);
-    setChainId(c);
+    if (chainEvents.current === seenChain) setChainId(c);
   }, []);
 
   /** Wallet requests from walletClient, counted while they wait for the user. */
@@ -111,7 +127,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const request: RequestFn = (args) => eth.request(args as Parameters<typeof eth.request>[0]);
     // The live counter, not the rendered one: a request can open between a render and its effect.
     const result = await switchOrAddChain(request, chainConfig(id).chain, () => !opts?.auto || open.current === 0);
-    setChainId(Number(await eth.request({ method: "eth_chainId" })));
+    const seenChain = chainEvents.current;
+    const c = Number(await eth.request({ method: "eth_chainId" }));
+    if (chainEvents.current === seenChain) setChainId(c);
     return result;
   }, []);
 

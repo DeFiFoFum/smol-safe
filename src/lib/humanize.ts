@@ -92,11 +92,21 @@ export function createDecimalsReader(src: DecimalsSource): DecimalsReader {
 
 const ERC20 = parseAbi(["function decimals() view returns (uint8)", "function underlying() view returns (address)"]);
 
-/** A DecimalsSource over a viem client. */
-export function clientDecimalsSource(client: PublicClient): DecimalsSource {
+/**
+ * A DecimalsSource over a viem client, bound to `chainId`. viem does not check the chain on
+ * eth_call, and an injected wallet can be on another chain, so each read checks the client's
+ * chain before and after and fails on a mismatch.
+ */
+export function clientDecimalsSource(client: PublicClient, chainId: number): DecimalsSource {
+  const onChain = async <T,>(read: () => Promise<T>): Promise<T> => {
+    if ((await client.getChainId()) !== chainId) throw new Error("client on another chain");
+    const v = await read();
+    if ((await client.getChainId()) !== chainId) throw new Error("client changed chain");
+    return v;
+  };
   return {
-    underlying: (market) => client.readContract({ address: market, abi: ERC20, functionName: "underlying" }),
-    decimals: async (token) => Number(await client.readContract({ address: token, abi: ERC20, functionName: "decimals" })),
+    underlying: (market) => onChain(() => client.readContract({ address: market, abi: ERC20, functionName: "underlying" })),
+    decimals: async (token) => Number(await onChain(() => client.readContract({ address: token, abi: ERC20, functionName: "decimals" }))),
   };
 }
 

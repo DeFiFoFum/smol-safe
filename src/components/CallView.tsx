@@ -85,7 +85,7 @@ export function CallList({ calls, safe, chainId }: { calls: Call[]; safe: Addres
   const { publicClient, chainId: walletChain } = useWallet();
   const [showRaw, setShowRaw] = useState(false);
   // A new reader when the wallet's chain changes: reads that failed before run again.
-  const reader = useMemo(() => createDecimalsReader(clientDecimalsSource(publicClient(chainId))), [chainId, walletChain]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reader = useMemo(() => createDecimalsReader(clientDecimalsSource(publicClient(chainId), chainId)), [chainId, walletChain]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div>
       <p className="row small">
