@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type Browser, type Page, chromium } from "playwright-core";
+import { encodeFunctionData, parseAbi } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const PORT = Number(process.env.E2E_APP_PORT ?? 3100);
@@ -157,6 +158,31 @@ describe("known Safes from SAFES", () => {
   });
 });
 
+// Synthetic addresses for the decoded-batch test (not real markets).
+const COMPTROLLER = "0x00000000000000000000000000000000000000d1";
+const VSN4 = "0x00000000000000000000000000000000000000a1";
+const ADAPTER = "0x00000000000000000000000000000000000000a2";
+const VWSTTAO = "0x00000000000000000000000000000000000000b1";
+const WSTTAO = "0x00000000000000000000000000000000000000b2";
+const UNDERLYING = "0x6f307dc3"; // underlying()
+const DECIMALS = "0x313ce567"; // decimals()
+
+/** A /new URL with the smoke-open shape: CF and LT, an SN4 supply cap, a wstTAO borrow cap. */
+function smokeOpenPath(): string {
+  const abi = parseAbi([
+    "function setCollateralFactor(address,uint256,uint256)",
+    "function _setMarketSupplyCaps(address[],uint256[])",
+    "function _setMarketBorrowCaps(address[],uint256[])",
+  ]);
+  const data = [
+    encodeFunctionData({ abi, functionName: "setCollateralFactor", args: [VSN4, 25n * 10n ** 16n, 35n * 10n ** 16n] }),
+    encodeFunctionData({ abi, functionName: "_setMarketSupplyCaps", args: [[VSN4], [64_945n * 10n ** 24n]] }),
+    encodeFunctionData({ abi, functionName: "_setMarketBorrowCaps", args: [[VWSTTAO], [10n ** 18n]] }),
+  ];
+  const q = new URLSearchParams({ targets: [COMPTROLLER, COMPTROLLER, COMPTROLLER].join("|"), calldatas: data.join("|"), values: "0|0|0", nonce: "0" });
+  return `/safe/964/${PRESETS[0].address}/new?${q}`;
+}
+
 const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome"].find(
   (p): p is string => !!p && existsSync(p),
 );
@@ -166,13 +192,24 @@ const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Conten
  * for an unknown chain is the message-only one (no 4902) that some wallets send. Every request is
  * logged in window.__calls.
  */
-function mockWallet(opts: { rejectSwitch: boolean; startDisconnected?: boolean; chainDelayMs?: number; switchAccountTo?: string }) {
+interface MockOpts {
+  rejectSwitch: boolean;
+  startDisconnected?: boolean;
+  chainDelayMs?: number;
+  switchAccountTo?: string;
+  /** Start on this chain (default 0x1, not yet added). */
+  startChain?: string;
+  /** eth_call answers keyed by "<to lower case>:<selector>". */
+  ethCalls?: Record<string, string>;
+}
+
+function mockWallet(opts: MockOpts) {
   const w = window as unknown as Record<string, unknown>;
   const listeners: Record<string, ((v: unknown) => void)[]> = {};
   const calls: string[] = [];
-  let chainId = "0x1";
+  let chainId = opts.startChain ?? "0x1";
   let connected = !opts.startDisconnected;
-  const known = new Set(["0x1"]);
+  const known = new Set(["0x1", chainId]);
   w.__calls = calls;
   w.__chain = () => chainId;
   w.ethereum = {
@@ -213,6 +250,12 @@ function mockWallet(opts: { rejectSwitch: boolean; startDisconnected?: boolean; 
           return "0x2540be400"; // 10 gwei
         case "eth_blockNumber":
           return "0x1";
+        case "eth_call": {
+          const { to, data } = (params as unknown as [{ to: string; data: string }])[0];
+          const answer = opts.ethCalls?.[`${to.toLowerCase()}:${data.slice(0, 10)}`];
+          if (answer) return answer;
+          throw Object.assign(new Error("execution reverted"), { code: 3 });
+        }
         default:
           throw Object.assign(new Error(`mock wallet: ${method} not supported`), { code: -32601 });
       }
@@ -231,13 +274,15 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
     await browser?.close();
   });
 
-  async function openSafePage(rejectSwitch: boolean, extra: { startDisconnected?: boolean; chainDelayMs?: number; switchAccountTo?: string } = {}): Promise<Page> {
+  async function openSafePage(rejectSwitch: boolean, extra: Omit<MockOpts, "rejectSwitch"> = {}, path = SAFE_PAGE): Promise<Page> {
     const ctx = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": `10.2.0.${++n}` } });
+    // Hermetic: the page may reach only the app; any public RPC or 4byte request fails.
+    await ctx.route((url) => !url.href.startsWith(APP), (route) => route.abort());
     await ctx.addInitScript(mockWallet, { rejectSwitch, ...extra });
     const page = await ctx.newPage();
-    await page.goto(`${APP}${SAFE_PAGE}`);
+    await page.goto(`${APP}${path}`);
     await page.fill('input[type="password"]', password);
-    await Promise.all([page.waitForURL(`${APP}${SAFE_PAGE}`), page.click('button[type="submit"]')]);
+    await Promise.all([page.waitForURL(`${APP}${path}`), page.click('button[type="submit"]')]);
     return page;
   }
 
@@ -278,6 +323,32 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
     await page.waitForTimeout(2_000);
     const calls = (await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).filter((m) => m.startsWith("wallet_"));
     expect(calls).toEqual(["wallet_switchEthereumChain"]);
+    await page.context().close();
+  });
+
+  it("decoded calls read as people write them: CF 0.25, LT 0.35, caps in underlying units, raw on toggle", async () => {
+    const word = (hex: string) => `0x${hex.replace(/^0x/, "").padStart(64, "0")}`;
+    const ethCalls = {
+      [`${VSN4}:${UNDERLYING}`]: word(ADAPTER),
+      [`${ADAPTER}:${DECIMALS}`]: word((24).toString(16)),
+      [`${VWSTTAO}:${UNDERLYING}`]: word(WSTTAO),
+      [`${WSTTAO}:${DECIMALS}`]: word((18).toString(16)),
+    };
+    const page = await openSafePage(false, { startChain: "0x3c4", ethCalls }, smokeOpenPath());
+    const calls = page.locator("[data-call-view]");
+    await calls.nth(2).waitFor({ timeout: 15_000 });
+    await expect(calls.count()).resolves.toBe(3);
+    await calls.nth(0).getByText("0.25", { exact: true }).waitFor({ timeout: 15_000 });
+    await calls.nth(0).getByText("0.35", { exact: true }).waitFor();
+    await calls.nth(1).getByText("[64,945]", { exact: true }).waitFor({ timeout: 15_000 });
+    await calls.nth(1).getByText(/24 decimals/).waitFor();
+    await calls.nth(2).getByText("[1]", { exact: true }).waitFor({ timeout: 15_000 });
+    // Raw values: on hover (title) and with the toggle.
+    await expect(calls.nth(0).getByText("0.25", { exact: true }).getAttribute("title")).resolves.toBe("250000000000000000");
+    await expect(page.getByText("250000000000000000", { exact: true }).count()).resolves.toBe(0);
+    await page.getByRole("button", { name: /Show raw values/ }).click();
+    await page.getByText("250000000000000000", { exact: true }).waitFor();
+    await page.getByText("[64945000000000000000000000000]", { exact: true }).waitFor();
     await page.context().close();
   });
 });
