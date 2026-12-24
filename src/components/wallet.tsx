@@ -53,6 +53,12 @@ export function useWallet(): WalletState {
   return v;
 }
 
+/** A client on the chain's own RPC, never the wallet: its chain cannot change under a read. */
+export function chainRpcClient(id: number): PublicClient {
+  const chain = chainConfig(id).chain;
+  return createPublicClient({ chain, transport: http(PUBLIC_RPC[id] || chain.rpcUrls.default.http[0]) });
+}
+
 function provider(): EIP1193Provider {
   if (typeof window === "undefined" || !window.ethereum) throw new Error("no browser wallet found (install Rabby or MetaMask)");
   return window.ethereum;
@@ -148,7 +154,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         const chain = chainConfig(id).chain;
         if (chainId === id && typeof window !== "undefined" && window.ethereum)
           return createPublicClient({ chain, transport: custom(window.ethereum) });
-        return createPublicClient({ chain, transport: http(PUBLIC_RPC[id] || chain.rpcUrls.default.http[0]) });
+        return chainRpcClient(id);
       },
     }),
     [account, chainId, openRequests, connect, switchChain, tracked],

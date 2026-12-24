@@ -6,7 +6,7 @@ import { type Address, formatEther, getAddress } from "viem";
 import { type Decoded, decode4byte, decodeKnown, formatArg } from "@/lib/decode";
 import { type DecimalsReader, type HumanArg, clientDecimalsSource, createDecimalsReader, humanizeArgs } from "@/lib/humanize";
 import type { Call } from "@/lib/safe";
-import { useWallet } from "./wallet";
+import { chainRpcClient } from "./wallet";
 
 function CallItem({ call, index, safe, reader, showRaw }: { call: Call; index: number; safe: Address; reader: DecimalsReader; showRaw: boolean }) {
   const known = decodeKnown(call.data);
@@ -82,10 +82,10 @@ function CallItem({ call, index, safe, reader, showRaw }: { call: Call; index: n
 
 /** Decoded calls. Mantissas and token amounts read as decimals; raw values show on hover or with the toggle. */
 export function CallList({ calls, safe, chainId }: { calls: Call[]; safe: Address; chainId: number }) {
-  const { publicClient, chainId: walletChain } = useWallet();
   const [showRaw, setShowRaw] = useState(false);
-  // A new reader when the wallet's chain changes: reads that failed before run again.
-  const reader = useMemo(() => createDecimalsReader(clientDecimalsSource(publicClient(chainId), chainId)), [chainId, walletChain]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Decimals come from the chain's own RPC, not the wallet: a wallet can be on another chain, or
+  // switch away and back during a read, and a wrong decimals value would show a wrong amount.
+  const reader = useMemo(() => createDecimalsReader(clientDecimalsSource(chainRpcClient(chainId), chainId)), [chainId]);
   return (
     <div>
       <p className="row small">
