@@ -10,6 +10,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "e2e:app": "vitest run --config vitest.e2e.config.ts e2e/app.e2e.test.ts",
     "e2e:fork": "vitest run --config vitest.e2e.config.ts e2e/fork.e2e.test.ts",
     "fuzz:fork": "vitest run --config vitest.e2e.config.ts e2e/fuzz.e2e.test.ts"
   },
