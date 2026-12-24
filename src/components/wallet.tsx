@@ -63,11 +63,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [chainId, setChainId] = useState<number | null>(null);
   const [openRequests, setOpenRequests] = useState(0);
   const open = useRef(0);
+  /** Bumped by each accountsChanged event, so a slower connect result cannot overwrite it. */
+  const accountEvents = useRef(0);
 
   useEffect(() => {
     const eth = typeof window !== "undefined" ? window.ethereum : undefined;
     if (!eth) return;
-    const onAccounts = (a: string[]) => setAccount(a[0] ? getAddress(a[0]) : null);
+    const onAccounts = (a: string[]) => {
+      accountEvents.current++;
+      setAccount(a[0] ? getAddress(a[0]) : null);
+    };
     const onChain = (c: string) => setChainId(Number(c));
     eth.request({ method: "eth_accounts" }).then((a) => onAccounts(a as string[])).catch(() => {});
     eth.request({ method: "eth_chainId" }).then((c) => onChain(c as string)).catch(() => {});
@@ -81,9 +86,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const connect = useCallback(async () => {
     const a = (await provider().request({ method: "eth_requestAccounts" })) as string[];
+    const seen = accountEvents.current;
     const c = Number(await provider().request({ method: "eth_chainId" }));
-    // Account and chain change in one render, so the auto switch sees a connect once.
-    setAccount(a[0] ? getAddress(a[0]) : null);
+    // Account and chain change in one render, so the auto switch sees a connect once. An
+    // accountsChanged event that came while eth_chainId was pending is newer: keep it.
+    if (accountEvents.current === seen) setAccount(a[0] ? getAddress(a[0]) : null);
     setChainId(c);
   }, []);
 
