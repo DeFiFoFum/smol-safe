@@ -29,8 +29,9 @@ describe("formatAmount", () => {
   it.each([
     [10n ** 18n, 18, "1"],
     [15n * 10n ** 17n, 18, "1.5"],
-    [64_945n * 10n ** 24n, 24, "64,945"],
-    [64_945_123_456n * 10n ** 18n, 24, "64,945.123456"],
+    // The live smoke-open SN4 supply cap in adapter shares (24 decimals).
+    [65898738510609336287136848345n, 24, "65,898.738510609336287136848345"],
+    [1_234_567_891n * 10n ** 18n, 24, "1,234.567891"],
     [2_500_000n, 6, "2.5"],
     [0n, 18, "0"],
     [123_456_789_012_345_678_901_234_567_890n, 18, "123,456,789,012.34567890123456789"],
@@ -89,8 +90,8 @@ describe("humanizeArgs", () => {
     expect(cf[1]).toEqual({ text: "0.25", note: "1e18 mantissa", raw: "250000000000000000" });
     expect(cf[2]).toEqual({ text: "0.35", note: "1e18 mantissa", raw: "350000000000000000" });
     expect(cf[0]).toBeNull();
-    const sup = await humanizeArgs("_setMarketSupplyCaps(address[],uint256[])", [[MARKET_A], [64_945n * 10n ** 24n]], TOKEN, reader);
-    expect(sup[1]).toEqual({ text: "[64,945]", note: "underlying units (24 decimals)", raw: "[64945000000000000000000000000]" });
+    const sup = await humanizeArgs("_setMarketSupplyCaps(address[],uint256[])", [[MARKET_A], [65898738510609336287136848345n]], TOKEN, reader);
+    expect(sup[1]).toEqual({ text: "[65,898.738510609336287136848345]", note: "underlying units (24 decimals)", raw: "[65898738510609336287136848345]" });
     const bor = await humanizeArgs("_setMarketBorrowCaps(address[],uint256[])", [[MARKET_B], [10n ** 18n]], TOKEN, reader);
     expect(bor[1]).toEqual({ text: "[1]", note: "underlying units (18 decimals)", raw: "[1000000000000000000]" });
   });

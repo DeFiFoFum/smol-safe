@@ -30,7 +30,7 @@ export function classifyArgs(signature: string): Record<number, ArgKind> {
   return KINDS[signature] ?? {};
 }
 
-/** Groups the integer part in threes: 64945.5 gives 64,945.5. */
+/** Groups the integer part in threes: 1234.5 gives 1,234.5. */
 function group(s: string): string {
   const [i, f] = s.split(".");
   const g = i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");

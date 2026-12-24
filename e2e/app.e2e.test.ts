@@ -167,7 +167,10 @@ const WSTTAO = "0x00000000000000000000000000000000000000b2";
 const UNDERLYING = "0x6f307dc3"; // underlying()
 const DECIMALS = "0x313ce567"; // decimals()
 
-/** A /new URL with the smoke-open shape: CF and LT, an SN4 supply cap, a wstTAO borrow cap. */
+/**
+ * A /new URL with the smoke-open shape: CF and LT, the live SN4 supply cap in adapter shares
+ * (24 decimals, about 65,899), a wstTAO borrow cap of 1.
+ */
 function smokeOpenPath(): string {
   const abi = parseAbi([
     "function setCollateralFactor(address,uint256,uint256)",
@@ -176,7 +179,7 @@ function smokeOpenPath(): string {
   ]);
   const data = [
     encodeFunctionData({ abi, functionName: "setCollateralFactor", args: [VSN4, 25n * 10n ** 16n, 35n * 10n ** 16n] }),
-    encodeFunctionData({ abi, functionName: "_setMarketSupplyCaps", args: [[VSN4], [64_945n * 10n ** 24n]] }),
+    encodeFunctionData({ abi, functionName: "_setMarketSupplyCaps", args: [[VSN4], [65898738510609336287136848345n]] }),
     encodeFunctionData({ abi, functionName: "_setMarketBorrowCaps", args: [[VWSTTAO], [10n ** 18n]] }),
   ];
   const q = new URLSearchParams({ targets: [COMPTROLLER, COMPTROLLER, COMPTROLLER].join("|"), calldatas: data.join("|"), values: "0|0|0", nonce: "0" });
@@ -340,7 +343,7 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
     await expect(calls.count()).resolves.toBe(3);
     await calls.nth(0).getByText("0.25", { exact: true }).waitFor({ timeout: 15_000 });
     await calls.nth(0).getByText("0.35", { exact: true }).waitFor();
-    await calls.nth(1).getByText("[64,945]", { exact: true }).waitFor({ timeout: 15_000 });
+    await calls.nth(1).getByText("[65,898.738510609336287136848345]", { exact: true }).waitFor({ timeout: 15_000 });
     await calls.nth(1).getByText(/24 decimals/).waitFor();
     await calls.nth(2).getByText("[1]", { exact: true }).waitFor({ timeout: 15_000 });
     // Raw values: on hover (title) and with the toggle.
@@ -348,7 +351,7 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
     await expect(page.getByText("250000000000000000", { exact: true }).count()).resolves.toBe(0);
     await page.getByRole("button", { name: /Show raw values/ }).click();
     await page.getByText("250000000000000000", { exact: true }).waitFor();
-    await page.getByText("[64945000000000000000000000000]", { exact: true }).waitFor();
+    await page.getByText("[65898738510609336287136848345]", { exact: true }).waitFor();
     await page.context().close();
   });
 });
