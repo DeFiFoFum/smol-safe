@@ -316,7 +316,7 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
         if (!publicRpc || !req.url().startsWith(bittensor.rpcUrls.default.http[0])) return route.abort();
         const one = (m: { id: number; method: string; params?: [{ to: string; data: string }] }) => {
           if (m.method === "eth_chainId") return { jsonrpc: "2.0", id: m.id, result: "0x3c4" };
-          const hit = m.method === "eth_call" ? publicRpc[`${m.params![0].to.toLowerCase()}:${m.params![0].data.slice(0, 10)}`] : undefined;
+          const hit = m.method === "eth_call" ? publicRpc[`${m.params![0].to.toLowerCase()}:${m.params![0].data.slice(0, 10)}`] : publicRpc[m.method];
           return hit ? { jsonrpc: "2.0", id: m.id, result: hit } : { jsonrpc: "2.0", id: m.id, error: { code: 3, message: "execution reverted" } };
         };
         const body = req.postDataJSON();
@@ -332,13 +332,15 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
   }
 
   it("a wallet on the wrong chain is switched with no click: switch fails, add, switch again, ends on 0x3c4", async () => {
-    const page = await openSafePage(false);
+    // The wallet says 1.5 TAO; the chain's RPC says 2.5 TAO. The hint must show the chain's answer.
+    const page = await openSafePage(false, {}, SAFE_PAGE, { eth_getBalance: "0x22b1c8c1227a0000", eth_gasPrice: "0x2540be400" });
     await page.waitForFunction(() => (window as unknown as { __chain: () => string }).__chain() === "0x3c4", null, { timeout: 15_000 });
     const calls = (await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).filter((m) => m.startsWith("wallet_"));
     expect(calls).toEqual(["wallet_switchEthereumChain", "wallet_addEthereumChain", "wallet_switchEthereumChain"]);
     await expect(page.getByRole("button", { name: /Switch to Bittensor EVM/ }).count()).resolves.toBe(0);
     await page.getByText("The executing wallet pays the gas in TAO").waitFor({ timeout: 15_000 });
-    await page.getByText("1.5 TAO").first().waitFor();
+    await page.getByText("2.5 TAO").first().waitFor();
+    await expect(page.getByText("1.5 TAO").count()).resolves.toBe(0);
     await page.context().close();
   });
 
