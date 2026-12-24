@@ -41,6 +41,7 @@ beforeAll(async () => {
       APP_ORIGIN: APP,
       TRUSTED_IP_HEADER: "x-real-ip",
       SAFES,
+      BRANDING: "forge",
     },
     stdio: "ignore",
   });
@@ -118,6 +119,25 @@ describe("login keeps the destination", () => {
     expect(loc.origin).toBe(APP);
     expect(loc.pathname).toBe("/login");
     expect(loc.searchParams.get("next")).toBeNull();
+  });
+});
+
+describe("favicon", () => {
+  it("the page links the inverted Forge icons and each one loads without a session", async () => {
+    const html = await (await fetch(`${APP}/login`)).text();
+    const links = [...html.matchAll(/<link[^>]+rel="(icon|apple-touch-icon)"[^>]*>/g)].map((m) => m[0]);
+    const hrefs = links.map((l) => /href="([^"]+)"/.exec(l)![1]);
+    expect(hrefs).toEqual(expect.arrayContaining(["/branding/forge/favicon.ico", "/branding/forge/favicon.svg", "/branding/forge/apple-touch-icon.png"]));
+    expect(links.find((l) => l.includes("apple-touch-icon.png"))).toContain('rel="apple-touch-icon"');
+    for (const [href, type] of [
+      ["/branding/forge/favicon.ico", /image\/(x-icon|vnd\.microsoft\.icon)/],
+      ["/branding/forge/favicon.svg", /image\/svg\+xml/],
+      ["/branding/forge/apple-touch-icon.png", /image\/png/],
+    ] as const) {
+      const r = await fetch(`${APP}${href}`, { redirect: "manual" });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toMatch(type);
+    }
   });
 });
 
