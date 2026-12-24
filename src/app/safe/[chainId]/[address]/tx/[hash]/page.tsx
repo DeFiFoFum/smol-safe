@@ -7,7 +7,7 @@ import { type Address, type Hex, getAddress } from "viem";
 import { CallList } from "@/components/CallView";
 import { GasHint } from "@/components/GasHint";
 import { api } from "@/components/useSafe";
-import { useWallet } from "@/components/wallet";
+import { chainRpcClient, useWallet } from "@/components/wallet";
 import { chainConfig, isSupportedChain } from "@/lib/chains";
 import { castCommands } from "@/lib/cli";
 import { cancelMessage, recoverCreator } from "@/lib/creator";
@@ -112,8 +112,8 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
     if (!account || !tx || !v?.canExecute || !v.signatureBytes) return undefined;
     const sigs = v.signatureBytes;
     return () =>
-      publicClient(chainId).estimateContractGas({ account, address: safe, abi: SAFE_ABI, functionName: "execTransaction", args: [...safeTxArgs(tx), sigs] });
-  }, [account, tx, v, chainId, safe, walletChain]); // eslint-disable-line react-hooks/exhaustive-deps
+      chainRpcClient(chainId).estimateContractGas({ account, address: safe, abi: SAFE_ABI, functionName: "execTransaction", args: [...safeTxArgs(tx), sigs] });
+  }, [account, tx, v, chainId, safe]);
 
   /**
    * Fresh verification right before an action. The fresh tx must equal the shown tx in every

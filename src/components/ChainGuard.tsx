@@ -21,10 +21,10 @@ export function ChainGuard({ chainId }: { chainId: number }) {
   // connect, or answers eth_chainId late, still gets a single try.
   const key = `${account}:${chainId}`;
 
-  const run = (auto: boolean) => {
+  const run = () => {
     setSwitching(true);
     setErr(null);
-    switchChain(chainId, { auto })
+    switchChain(chainId)
       .catch((e) => setErr((e as Error).message.split("\n")[0]))
       .finally(() => setSwitching(false));
   };
@@ -32,7 +32,7 @@ export function ChainGuard({ chainId }: { chainId: number }) {
   useEffect(() => {
     if (!shouldAutoSwitch({ account, walletChain, pageChain: chainId, openRequests, tried: tried.current.has(key) })) return;
     tried.current.add(key);
-    run(true);
+    run();
   }, [account, walletChain, chainId, openRequests, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!account || walletChain === null || walletChain === chainId) return null;
@@ -42,7 +42,7 @@ export function ChainGuard({ chainId }: { chainId: number }) {
       {switching ? (
         <span className="muted">Switching in the wallet...</span>
       ) : (
-        <button onClick={() => run(false)} disabled={openRequests > 0}>
+        <button onClick={run} disabled={openRequests > 0}>
           Switch to {name}
         </button>
       )}

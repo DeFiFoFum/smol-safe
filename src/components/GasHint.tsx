@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { execCostEstimate, formatTao, gasWarning } from "@/lib/gas";
-import { useWallet } from "./wallet";
+import { chainRpcClient, useWallet } from "./wallet";
 
 /**
  * The connected wallet's TAO balance on `chainId`, with a warning when it may not cover execution
@@ -11,14 +11,15 @@ import { useWallet } from "./wallet";
  * proposal can execute; without it a conservative cost is assumed.
  */
 export function GasHint({ chainId, estimateGas }: { chainId: number; estimateGas?: () => Promise<bigint> }) {
-  const { account, chainId: walletChain, publicClient } = useWallet();
+  const { account } = useWallet();
   const [info, setInfo] = useState<{ balance: bigint; estimate: bigint } | null>(null);
 
   useEffect(() => {
     setInfo(null);
     if (!account) return;
     let live = true;
-    const pc = publicClient(chainId);
+    // The chain's own RPC, never the wallet: a wallet could report any balance or another chain's.
+    const pc = chainRpcClient(chainId);
     (async () => {
       const balance = await pc.getBalance({ address: account });
       const gasPrice = await pc.getGasPrice().catch(() => null);
@@ -28,7 +29,7 @@ export function GasHint({ chainId, estimateGas }: { chainId: number; estimateGas
     return () => {
       live = false;
     };
-  }, [account, chainId, walletChain, estimateGas]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [account, chainId, estimateGas]);
 
   if (!account) return null;
   const warn = info ? gasWarning(info.balance, info.estimate) : null;

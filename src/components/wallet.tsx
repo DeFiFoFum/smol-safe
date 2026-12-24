@@ -19,6 +19,7 @@ import {
 
 import { chainConfig } from "@/lib/chains";
 import { type RequestFn, switchOrAddChain } from "@/lib/walletChain";
+import { createWalletLock } from "@/lib/walletLock";
 
 declare global {
   interface Window {
@@ -38,8 +39,8 @@ interface WalletState {
   /** Signature or transaction requests sent through walletClient and not yet answered. */
   openRequests: number;
   connect: () => Promise<void>;
-  /** With `auto`, it stops ("blocked") whenever a signature or transaction request is open. */
-  switchChain: (chainId: number, opts?: { auto?: boolean }) => Promise<"switched" | "cancelled" | "blocked">;
+  /** "blocked" while a signature or transaction request is open, or another switch is pending. */
+  switchChain: (chainId: number) => Promise<"switched" | "cancelled" | "blocked">;
   walletClient: (chainId: number) => WalletClient;
   /** Reads through the wallet when it is on `chainId`, else through the chain's public RPC. */
   publicClient: (chainId: number) => PublicClient;
@@ -68,7 +69,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<Address | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
   const [openRequests, setOpenRequests] = useState(0);
-  const open = useRef(0);
+  /** A switch and a signature or transaction request never overlap (see walletLock). */
+  const lock = useRef(createWalletLock());
   /** Bumped by each accountsChanged event, so a slower connect result cannot overwrite it. */
   const accountEvents = useRef(0);
   /** Bumped by each chainChanged event, so a slower startup snapshot cannot overwrite it. */
@@ -116,23 +118,29 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (chainEvents.current === seenChain) setChainId(c);
   }, []);
 
-  /** Wallet requests from walletClient, counted while they wait for the user. */
-  const tracked = useCallback(async (args: { method: string; params?: unknown }) => {
-    setOpenRequests(++open.current);
-    try {
-      return await provider().request(args as Parameters<EIP1193Provider["request"]>[0]);
-    } finally {
-      setOpenRequests(--open.current);
-    }
-  }, []);
+  /** Wallet requests from walletClient: counted while they wait, refused while a switch is pending. */
+  const tracked = useCallback(
+    (args: { method: string; params?: unknown }) =>
+      lock.current.runRequest(async () => {
+        setOpenRequests(lock.current.openRequests());
+        try {
+          return await provider().request(args as Parameters<EIP1193Provider["request"]>[0]);
+        } finally {
+          // runRequest decrements after this returns; show the count without this request.
+          setOpenRequests(lock.current.openRequests() - 1);
+        }
+      }),
+    [],
+  );
 
-  const switchChain = useCallback(async (id: number, opts?: { auto?: boolean }) => {
+  const switchChain = useCallback(async (id: number) => {
     const eth = provider();
     // A rejection in the wallet is a cancel: nothing to show, the chain stays as it is.
     // Called through eth: injected providers read `this` in request.
     const request: RequestFn = (args) => eth.request(args as Parameters<typeof eth.request>[0]);
-    // The live counter, not the rendered one: a request can open between a render and its effect.
-    const result = await switchOrAddChain(request, chainConfig(id).chain, () => !opts?.auto || open.current === 0);
+    // The lock, not the rendered count: a request can open between a render and its effect, and
+    // no signature or transaction can start until the switch settles.
+    const result = await lock.current.runSwitch(() => switchOrAddChain(request, chainConfig(id).chain, () => lock.current.openRequests() === 0));
     const seenChain = chainEvents.current;
     const c = Number(await eth.request({ method: "eth_chainId" }));
     if (chainEvents.current === seenChain) setChainId(c);
