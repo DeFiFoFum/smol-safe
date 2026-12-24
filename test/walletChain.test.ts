@@ -19,6 +19,7 @@ describe("classifySwitchError", () => {
     ["code 4001", { code: 4001, message: "User rejected the request." }],
     ["nested 4001", { code: -32603, data: { originalError: { code: 4001 } } }],
     ["4001 wins over an add hint", { code: 4001, message: "Unrecognized chain ID 0x3c4" }],
+    ["nested 4001 wins over a top-level 4902", { code: 4902, data: { originalError: { code: 4001 } } }],
   ])("%s: cancel", (_name, e) => {
     expect(classifySwitchError(e)).toBe("cancel");
   });
@@ -110,6 +111,12 @@ describe("switchOrAddChain with a mocked EIP-1193 provider", () => {
     const p = mockProvider({ onSwitch: () => UNRECOGNIZED(), onAdd: () => ({ code: 4001 }) });
     expect(await switchOrAddChain(p.request, bittensor)).toBe("cancelled");
     expect(p.calls).toEqual(["wallet_switchEthereumChain", "wallet_addEthereumChain"]);
+  });
+
+  it("4001 on the second switch after add is a clean cancel", async () => {
+    const p = mockProvider({ onSwitch: (n) => (n === 1 ? UNRECOGNIZED() : { code: 4001 }) });
+    expect(await switchOrAddChain(p.request, bittensor)).toBe("cancelled");
+    expect(p.calls).toEqual(["wallet_switchEthereumChain", "wallet_addEthereumChain", "wallet_switchEthereumChain"]);
   });
 
   it("switches again only once: a second unrecognized error is thrown, not looped", async () => {
