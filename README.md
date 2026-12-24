@@ -145,7 +145,11 @@ You can create a proposal in three ways:
 ## How an owner signs
 
 1. Open the proposal page. Check the target Safe, the chain, the nonce and each decoded call.
-   The raw data of each call is always shown.
+   The raw data of each call is always shown. A 1e18 mantissa (collateral factor, liquidation
+   threshold, reserve factor, fees) shows as a decimal, for example 0.25. A cap or a transfer
+   amount shows in token units, scaled by the decimals the browser reads on chain (for a cap,
+   the market's `underlying()`). If a read fails, the value stays raw and says so. Each raw value
+   shows on hover or with **Show raw values**.
 2. Compare the full safeTxHash with the hash in your batch file.
 3. Click **Sign (EIP-712)**. The wallet sends `eth_signTypedData_v4`.
    - On a Ledger with blind signing, the device shows a domain hash and a message hash. They must

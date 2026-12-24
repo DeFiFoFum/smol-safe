@@ -351,7 +351,7 @@ function Proposal({ chainId, safe, hash }: { chainId: number; safe: Address; has
           <summary className="small">Raw Safe tx data</summary>
           <pre className="mono small">{tx.data}</pre>
         </details>
-        <CallList calls={safeCalls(tx)} safe={safe} />
+        <CallList calls={safeCalls(tx)} safe={safe} chainId={chainId} />
       </section>
 
       <section className="secure">

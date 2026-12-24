@@ -203,7 +203,7 @@ function NewProposal() {
               <span className="muted">safeTxHash</span>
               <span className="mono">{preview.hashes.safeTxHash}</span>
             </div>
-            <CallList calls={preview.calls!} safe={safe} />
+            <CallList calls={preview.calls!} safe={safe} chainId={chainId} />
             <p className="small muted">
               Share link:{" "}
               <span className="mono">
