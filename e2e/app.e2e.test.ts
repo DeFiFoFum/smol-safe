@@ -146,11 +146,12 @@ const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Conten
  * for an unknown chain is the message-only one (no 4902) that some wallets send. Every request is
  * logged in window.__calls.
  */
-function mockWallet(opts: { rejectSwitch: boolean }) {
+function mockWallet(opts: { rejectSwitch: boolean; startDisconnected?: boolean; chainDelayMs?: number }) {
   const w = window as unknown as Record<string, unknown>;
   const listeners: Record<string, ((v: unknown) => void)[]> = {};
   const calls: string[] = [];
   let chainId = "0x1";
+  let connected = !opts.startDisconnected;
   const known = new Set(["0x1"]);
   w.__calls = calls;
   w.__chain = () => chainId;
@@ -160,10 +161,14 @@ function mockWallet(opts: { rejectSwitch: boolean }) {
     request: async ({ method, params }: { method: string; params?: { chainId: string }[] }) => {
       calls.push(method);
       switch (method) {
-        case "eth_accounts":
         case "eth_requestAccounts":
+          connected = true;
           return ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"];
+        case "eth_accounts":
+          return connected ? ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"] : [];
         case "eth_chainId":
+          // A slow chain answer after connect, as some wallets give.
+          if (connected && opts.chainDelayMs) await new Promise((r) => setTimeout(r, opts.chainDelayMs));
           return chainId;
         case "wallet_switchEthereumChain": {
           if (opts.rejectSwitch) throw Object.assign(new Error("User rejected the request."), { code: 4001 });
@@ -200,9 +205,9 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
     await browser?.close();
   });
 
-  async function openSafePage(rejectSwitch: boolean): Promise<Page> {
+  async function openSafePage(rejectSwitch: boolean, extra: { startDisconnected?: boolean; chainDelayMs?: number } = {}): Promise<Page> {
     const ctx = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": `10.2.0.${++n}` } });
-    await ctx.addInitScript(mockWallet, { rejectSwitch });
+    await ctx.addInitScript(mockWallet, { rejectSwitch, ...extra });
     const page = await ctx.newPage();
     await page.goto(`${APP}${SAFE_PAGE}`);
     await page.fill('input[type="password"]', password);
@@ -225,6 +230,16 @@ describe.skipIf(!CHROME)("wallet chain switch in the browser (mocked EIP-1193 wa
     const page = await openSafePage(true);
     await page.getByRole("button", { name: /Switch to Bittensor EVM/ }).waitFor({ timeout: 15_000 });
     await page.waitForTimeout(1_500);
+    const calls = (await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).filter((m) => m.startsWith("wallet_"));
+    expect(calls).toEqual(["wallet_switchEthereumChain"]);
+    await page.context().close();
+  });
+
+  it("one connect with a slow chain answer makes one switch attempt, also after a reject", async () => {
+    const page = await openSafePage(true, { startDisconnected: true, chainDelayMs: 800 });
+    await page.getByRole("button", { name: "Connect wallet" }).click();
+    await page.getByRole("button", { name: /Switch to Bittensor EVM/ }).waitFor({ timeout: 15_000 });
+    await page.waitForTimeout(2_000);
     const calls = (await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).filter((m) => m.startsWith("wallet_"));
     expect(calls).toEqual(["wallet_switchEthereumChain"]);
     await page.context().close();

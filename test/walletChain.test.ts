@@ -119,6 +119,24 @@ describe("switchOrAddChain with a mocked EIP-1193 provider", () => {
     expect(p.calls).toEqual(["wallet_switchEthereumChain", "wallet_addEthereumChain", "wallet_switchEthereumChain"]);
   });
 
+  it("a closed guard blocks before any request", async () => {
+    const p = mockProvider({ onSwitch: () => null });
+    expect(await switchOrAddChain(p.request, bittensor, () => false)).toBe("blocked");
+    expect(p.calls).toEqual([]);
+  });
+
+  it("a guard that closes after the failed switch blocks the add and the second switch", async () => {
+    let open = true;
+    const p = mockProvider({
+      onSwitch: () => {
+        open = false; // a signature request opened while the wallet answered
+        return UNRECOGNIZED();
+      },
+    });
+    expect(await switchOrAddChain(p.request, bittensor, () => open)).toBe("blocked");
+    expect(p.calls).toEqual(["wallet_switchEthereumChain"]);
+  });
+
   it("switches again only once: a second unrecognized error is thrown, not looped", async () => {
     const p = mockProvider({ onSwitch: () => UNRECOGNIZED() });
     await expect(switchOrAddChain(p.request, bittensor)).rejects.toThrow(/Unrecognized chain ID/);
